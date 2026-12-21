@@ -1,0 +1,38 @@
+﻿@keyframes scan-pulse{50%{opacity:.45;transform:scale(.82)}}
+.live-scan-stage{position:relative;overflow:hidden;display:grid;place-items:center;margin-top:11px;max-height:370px;border:1px solid #3e5e70;border-radius:8px;background:#070c13}
+.live-scan-stage canvas{display:block;width:100%;max-height:370px;object-fit:contain}
+.scouter-overlay{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#06120c22,#06120c05 42%,#06120c30)}
+.scouter-corner{position:absolute;width:24px;height:24px;border-color:#9ef3a4;border-style:solid;filter:drop-shadow(0 0 6px #8ff49eaa);transition:all .22s ease}
+.scouter-corner.top-left{top:9%;left:8%;border-width:2px 0 0 2px}.scouter-corner.top-right{top:9%;right:8%;border-width:2px 2px 0 0}.scouter-corner.bottom-left{bottom:9%;left:8%;border-width:0 0 2px 2px}.scouter-corner.bottom-right{bottom:9%;right:8%;border-width:0 2px 2px 0}
+.scouter-reticle{position:absolute;left:50%;top:50%;display:grid;place-items:center;width:96px;height:96px;transform:translate(-50%,-50%);border:1px solid #a6f1a988;border-radius:50%;box-shadow:0 0 0 9px #95f19f16,0 0 28px #75e68b77;opacity:.78}
+.scouter-reticle:before,.scouter-reticle:after{content:"";position:absolute;background:#a5f1ab88}.scouter-reticle:before{width:128px;height:1px}.scouter-reticle:after{width:1px;height:128px}
+.scouter-reticle b{z-index:1;color:#c7ffc7;font-size:25px;text-shadow:0 0 13px #80ff9d}
+.scouter-sweep{position:absolute;z-index:2;left:-18px;right:-18px;height:2px;background:#a9ff9b;box-shadow:0 0 12px 3px #68ff9677;opacity:0}
+.scouter-readout{position:absolute;top:10px;right:10px;padding:6px 9px;border:1px solid #6bd38b88;border-radius:5px;background:#07150dd9;color:#9ef3a8;font:8px var(--mono);letter-spacing:1px;text-shadow:0 0 8px #72f690}
+.scouter-bars{position:absolute;left:10px;bottom:11px;display:flex;align-items:end;gap:3px;height:21px}.scouter-bars i{width:4px;height:7px;background:#80ed91;box-shadow:0 0 6px #71f38c;opacity:.55}.scouter-bars i:nth-child(2),.scouter-bars i:nth-child(5){height:12px}.scouter-bars i:nth-child(3),.scouter-bars i:nth-child(6){height:17px}.scouter-bars i:nth-child(4){height:21px}
+.live-scan-stage.is-scanning .scouter-sweep{opacity:1;animation:scouter-sweep 1s ease-in-out infinite alternate}.live-scan-stage.is-scanning .scouter-reticle{animation:scouter-pulse .9s ease-in-out infinite alternate}
+.live-scan-stage.scan-lock .scouter-readout{border-color:#f3c466;color:#ffe69b;box-shadow:0 0 16px #efae4e66}.live-scan-stage.scan-lock .scouter-corner{border-color:#ffd16d;filter:drop-shadow(0 0 8px #ffc45f)}.live-scan-stage.scan-lock .scouter-reticle{border-color:#ffe089;box-shadow:0 0 0 10px #ffd77622,0 0 34px #ffca6377;animation:scouter-lock .38s cubic-bezier(.2,.8,.2,1) both}.live-scan-stage.scan-lock .scouter-reticle b{color:#ffe79d}
+.live-scan-stage.scan-miss .scouter-readout{border-color:#ed826e;color:#ffb0a1}.live-scan-stage.scan-miss .scouter-corner{border-color:#ed967f}.live-scan-stage.scan-miss .scouter-reticle{border-color:#ed967f88;box-shadow:0 0 0 10px #ed826e12,0 0 22px #ed826e44}
+.scout-card-art{display:grid;place-items:center;flex:none;width:36px;height:42px;overflow:hidden;border:1px solid #455a71;border-radius:4px;background:#1c2534}.scout-card-art .scout-thumb{width:100%;height:100%;object-fit:cover}
+@keyframes scouter-sweep{from{top:18%;opacity:.25}to{top:82%;opacity:1}}@keyframes scouter-pulse{to{transform:translate(-50%,-50%) scale(1.09);opacity:1}}@keyframes scouter-lock{0%{transform:translate(-50%,-50%) scale(1.6);opacity:.2}75%{transform:translate(-50%,-50%) scale(.9)}100%{transform:translate(-50%,-50%) scale(1);opacity:1}}
+
+/* Senzu's chunky shaded cursor matches the PC command deck. */
+*, *::before, *::after{cursor:var(--senzu-cursor)}
+
+@media(max-width:680px){.region-switch{display:none}.cursor-skin-picker>span{display:none}.cursor-skin-picker select{max-width:100px}}
+
+/* Retro chibi ki: ambient stars and playful card motion, with no intro/splash screen. */
+:root{--bg:#0d101b;--panel:#171d2b;--panel2:#1d2638;--line:#313a51;--saiyan-orange:#ff9b38;--star-gold:#ffe27a;--ki-blue:#68caff}
+body{position:relative;isolation:isolate;background:radial-gradient(ellipse at 77% 4%,#263b6838 0,transparent 37%),radial-gradient(ellipse at 10% 90%,#61335b22 0,transparent 42%),var(--bg)}
+body:before,body:after{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1}
+body:before{opacity:.58;background-image:radial-gradient(circle,#ffe7a8 0 1px,transparent 1.8px),radial-gradient(circle,#8bdcff 0 1px,transparent 1.8px),radial-gradient(circle,#ff9f59 0 1px,transparent 1.8px);background-size:97px 113px,139px 157px,211px 193px;background-position:11px 19px,47px 71px,103px 31px;animation:star-drift 42s linear infinite}
+body:after{opacity:.24;background:radial-gradient(ellipse at 50% 0,#ffbb5d21,transparent 48%);animation:ki-breathe 5.5s ease-in-out infinite alternate}
+.app-shell{position:relative;z-index:0}
+.sidebar{background:linear-gradient(180deg,#131a28f5,#101622f7);box-shadow:8px 0 32px #03050a30}
+.brand-mark{position:relative;overflow:hidden;border:2px solid #f0ae54;border-radius:7px;background:linear-gradient(145deg,#60401f,#202b40);color:#ffe38a;box-shadow:0 0 18px #ffb64a32;image-rendering:pixelated;animation:mascot-float 3.2s ease-in-out infinite}
+.brand-mark span{filter:drop-shadow(0 0 5px #ffd977);animation:star-wink 2.4s steps(2,end) infinite}
+.brand-mark:after{content:"";position:absolute;inset:-30% auto -30% -60%;width:35%;transform:rotate(24deg);background:#fff8;animation:mascot-shine 5.5s ease-in-out infinite}
+.nav-item{transition:color .18s,background .18s,border-color .18s,transform .18s}
+.nav-item:hover{transform:translateX(3px);border-color:#5b5471}
+.nav-item.active{background:linear-gradient(100deg,#253047,#29253b);border-color:#e09b4a66;box-shadow:inset 3px 0 #ffb14e,0 0 18px #ec9c3b10}
+.topbar{position:relative}

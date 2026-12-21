@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d111c">
+  <title>Senzu Ledger — Dokkan box &amp; team lab</title>
+  <meta name="description" content="Dokkan box and team lab companion">
+  <meta property="og:title" content="Senzu Ledger">
+  <meta property="og:description" content="Dokkan box and team lab companion">
+  <meta property="og:type" content="website">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&amp;family=DM+Mono:wght@400;500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/01-theme-and-shell.css">
+  <link rel="stylesheet" href="css/02-box-and-cards.css">
+  <link rel="stylesheet" href="css/03-team-modals-training.css">
+  <link rel="stylesheet" href="css/04-live-intel.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="dragon-ball-svg" viewBox="0 0 36 36" width="28" height="28">
+            <defs>
+              <radialGradient id="db-orb" cx="35%" cy="30%" r="70%">
+                <stop offset="0%" stop-color="#fff4b8"/>
+                <stop offset="32%" stop-color="#ffbe3d"/>
+                <stop offset="78%" stop-color="#e56b12"/>
+                <stop offset="100%" stop-color="#9b3606"/>
+              </radialGradient>
+            </defs>
+            <circle cx="18" cy="18" r="15.5" fill="url(#db-orb)" stroke="#ffe08a" stroke-width="1.2"/>
+            <ellipse cx="12.5" cy="10.5" rx="4.5" ry="2.4" transform="rotate(-25 12.5 10.5)" fill="#fff8dc" opacity="0.7"/>
+            <g fill="#b91c1c">
+              <polygon points="13,10.5 13.8,12.7 16,12.7 14.2,14 14.9,16.2 13,14.9 11.1,16.2 11.8,14 10,12.7 12.2,12.7"/>
+              <polygon points="22.5,11.5 23.3,13.7 25.5,13.7 23.7,15 24.4,17.2 22.5,15.9 20.6,17.2 21.3,15 19.5,13.7 21.7,13.7"/>
+              <polygon points="13.5,20 14.3,22.2 16.5,22.2 14.7,23.5 15.4,25.7 13.5,24.4 11.6,25.7 12.3,23.5 10.5,22.2 12.7,22.2"/>
+              <polygon points="22.8,20.5 23.6,22.7 25.8,22.7 24,24 24.7,26.2 22.8,24.9 20.9,26.2 21.6,24 19.8,22.7 22,22.7"/>
+            </g>
+          </svg>
+        </div>
+        <div><b>SENZU</b><small>COMMAND DECK</small></div>
+      </div>
+      <div class="side-label">COMMAND MODULES</div>
+      <nav class="nav" aria-label="Main views">
+        <button class="nav-item active" data-view="box"><span class="nav-icon">▦</span><span>Character box</span><b id="nav-box-count">0</b></button>
+        <button class="nav-item" data-view="team"><span class="nav-icon">⌘</span><span>Team builder</span></button>
+        <button class="nav-item" data-view="training"><span class="nav-icon">↗</span><span>Training lab</span></button>
+      </nav>
+      <div class="side-label side-label-intel">LIVE INTEL</div>
+      <nav class="nav" aria-label="Intel and live game modules">
+        <button class="nav-item" data-view="events"><span class="nav-icon">⚔</span><span>Events &amp; Cheat Sheets</span><b id="nav-events-badge" class="badge-pill">—</b></button>
+        <button class="nav-item" data-view="banners"><span class="nav-icon">✦</span><span>Banners &amp; Summons</span><b id="nav-banners-badge" class="badge-pill">—</b></button>
+        <button class="nav-item" data-view="news"><span class="nav-icon">◷</span><span>News &amp; Schedule</span><b id="nav-news-badge" class="badge-pill">—</b></button>
+      </nav>
+      <div class="side-label side-label-tools">ARCHIVE TOOLS</div>
+      <nav class="nav" aria-label="Box tools">
+        <button class="nav-item" id="import-nav"><span class="nav-icon">⇧</span><span>Import a box</span></button>
+        <button class="nav-item" id="export-nav"><span class="nav-icon">⇩</span><span>Backup / export</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="privacy-card"><span class="privacy-icon">◈</span><div><b>Capsule Local Vault</b><p>Saved in this browser. No game login or account access.</p></div></div>
+        <div class="sidebar-foot"><span>LOCAL VAULT</span><span id="save-time">—</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="crumb"><span>COMMAND DECK</span><span class="crumb-sep">/</span><b id="crumb-current">CHARACTER BOX</b></div>
+        <div class="top-actions">
+          <button type="button" class="region-switch-btn" id="region-switch" title="Toggle Global / Japan release region (affects live banners, events, and releases)">
+            <span class="region-badge" id="region-badge">GLOBAL</span>
+            <span class="region-switch-icon" aria-hidden="true">⇄</span>
+          </button>
+          <button type="button" class="btn btn-quiet top-intel-btn" id="intel-update-btn" title="Check for live Dokkan updates (Events, Banners, Cheat Sheets, DDL)">
+            <span class="intel-btn-icon" id="intel-btn-icon">⟳</span>
+            <span id="intel-btn-label">Update Intel</span>
+          </button>
+          <button type="button" class="icon-btn oracle-config-btn" id="oracle-config-open" title="Oracle Cloud &amp; Web Sync Settings" aria-label="Oracle Cloud and Web Sync Settings">☁</button>
+          <label class="cursor-skin-picker" title="Choose the chunky Senzu cursor color"><span>CURSOR</span><select id="cursor-skin" aria-label="Cursor skin">
+            <option value="orange">Senzu Orange</option>
+            <option value="capsule-blue">Capsule Blue</option>
+            <option value="namek-green">Namek Green</option>
+            <option value="saiyan-gold">Saiyan Gold</option>
+            <option value="frieza-purple">Frieza Purple</option>
+            <option value="majin-pink">Majin Pink</option>
+            <option value="kai-teal">Kai Teal</option>
+          </select></label>
+          <button class="icon-btn" id="help-open" aria-label="Help">?</button>
+          <div class="avatar" aria-hidden="true">Z</div>
+        </div>
+      </header>
+
+      <section id="view-box" class="view active">
+        <div class="page-head">
+          <div><div class="eyebrow"><span class="eyebrow-line"></span> Z-FIGHTER ROSTER <span class="eyebrow-tag">DECK / 01</span></div>
+            <h1>Character <em>box</em></h1>
+            <p class="lede">Your Dokkan &amp; Legends style unit ledger — inspect kits, awakening art, and build squads.</p></div>
+          <div class="head-actions">
+            <button class="btn btn-quiet" id="catalog-load"><span>◉</span> Load card catalog</button>
+            <button class="btn btn-primary" id="add-unit"><span class="plus">＋</span> Add character</button>
+          </div>
+        </div>
+        <div class="data-ribbon" id="data-ribbon"><span class="ribbon-icon">i</span><span><b>Start by importing your box.</b> Import a JSON/CSV backup or add characters by searching the card catalog. Your progress and teams save in this browser.</span><button class="icon-btn" id="ribbon-dismiss" aria-label="Dismiss">×</button></div>
+        <div class="stats-row">
+          <div class="stat-card stat-agl"><div class="stat-top"><span>UNIQUE CARDS</span><span class="stat-glyph">▦</span></div><strong id="stat-cards">0</strong><small>in your local box</small></div>
+          <div class="stat-card stat-teq"><div class="stat-top"><span>READY TO RUN</span><span class="stat-glyph mint">✓</span></div><strong id="stat-ready">0</strong><small>max level + target SA</small></div>
+          <div class="stat-card stat-phy"><div class="stat-top"><span>NEEDS WORK</span><span class="stat-glyph amber">↗</span></div><strong id="stat-work">0</strong><small>cards below your target</small></div>
+          <div class="stat-card stat-highlight"><div class="stat-top"><span>TEAM SLOTS</span><span class="stat-glyph lilac">⌘</span></div><strong><span id="stat-team">0</span><i>/ 6</i></strong><small>currently filled</small></div>
+        </div>
+        <div class="toolbar">
+          <div class="search-wrap"><span class="search-icon">⌕</span><input id="box-search" type="search" placeholder="Search your box by name or title…"><kbd>⌘ K</kbd></div>
+          <div class="toolbar-actions">
+            <select id="box-sort" class="sort-select" aria-label="Sort cards"><option value="name">Sort: name</option><option value="type">Sort: type</option><option value="rarity">Sort: rarity</option><option value="progress">Sort: progress</option></select>
+            <div class="view-toggle" role="group" aria-label="Box layout">
+              <button type="button" data-layout="grid" class="selected" title="Grid cards" aria-label="Grid view">▦</button>
+              <button type="button" data-layout="compact" title="Compact tiles" aria-label="Compact view">⊞</button>
+              <button type="button" data-layout="list" title="List ledger" aria-label="List view">☰</button>
+            </div>
+          </div>
+        </div>
+        <div class="box-filter-bar" id="filter-panel" aria-label="Box filters">
+          <div class="filter-pill-group" role="group" aria-label="Filter by type">
+            <span class="filter-group-label">TYPE</span>
+            <button type="button" class="filter-chip active" data-filter-type="">All</button>
+            <button type="button" class="filter-chip type-agl" data-filter-type="AGL">AGL</button>
+            <button type="button" class="filter-chip type-teq" data-filter-type="TEQ">TEQ</button>
+            <button type="button" class="filter-chip type-int" data-filter-type="INT">INT</button>
+            <button type="button" class="filter-chip type-str" data-filter-type="STR">STR</button>
+            <button type="button" class="filter-chip type-phy" data-filter-type="PHY">PHY</button>
+          </div>
+          <div class="filter-pill-group" role="group" aria-label="Filter by rarity">
+            <span class="filter-group-label">RARITY</span>
+            <button type="button" class="filter-chip active" data-filter-rarity="">All</button>
+            <button type="button" class="filter-chip" data-filter-rarity="LR">LR</button>
+            <button type="button" class="filter-chip" data-filter-rarity="UR">UR</button>
+            <button type="button" class="filter-chip" data-filter-rarity="SSR">SSR</button>
+            <button type="button" class="filter-chip" data-filter-rarity="SR">SR</button>
+          </div>
+          <div class="filter-select-group">
+            <select id="filter-class" aria-label="Filter by class"><option value="">All classes</option><option>Super</option><option>Extreme</option></select>
+            <select id="filter-progress" aria-label="Filter by progress"><option value="">Any status</option><option value="work">Needs training</option><option value="ready">Ready to run</option><option value="sa">SA not max</option></select>
+            <button type="button" class="text-btn filter-clear-btn" id="filter-clear" hidden>Reset filters</button>
+          </div>
+        </div>
+        <div class="results-head"><div><span id="results-count" class="tabular">0 cards</span><span class="results-sub" id="results-sub">· click any card to inspect kit &amp; awakening</span></div><button class="text-btn" id="select-team-mode">Select for team <span>↗</span></button></div>
+        <div id="card-grid" class="card-grid"></div>
+        <div class="empty-state" id="box-empty">
+          <div class="empty-orbit" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="44" height="44" fill="none">
+              <circle cx="32" cy="32" r="28" stroke="#42d48b" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.6"/>
+              <circle cx="32" cy="32" r="18" stroke="#5bb4ff" stroke-width="1.2" opacity="0.5"/>
+              <path d="M32 6v52M6 32h52" stroke="#42d48b" stroke-width="1" opacity="0.35"/>
+              <polygon points="32,23 35,31 32,29 29,31" fill="#ffd86b"/>
+              <circle cx="24" cy="21" r="2.6" fill="#ffbe3d"/>
+              <circle cx="43" cy="25" r="2.6" fill="#ffbe3d"/>
+              <circle cx="38" cy="42" r="2.6" fill="#ffbe3d"/>
+            </svg>
+          </div>
+          <h2>Dragon Radar Ready</h2>
+          <p>Import a box backup, load the card catalog, or add a card by name. Character details, kits, and teams remain saved locally.</p>
+          <div class="empty-actions">
+            <button type="button" class="btn btn-primary" id="empty-catalog">Load card catalog</button>
+            <button type="button" class="btn btn-quiet" id="empty-import">Import box file</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-team" class="view">
+        <div class="tb-toolbar">
+          <div class="tb-toolbar-left">
+            <input id="team-name-input" class="tb-name-input" type="text" maxlength="64" placeholder="Enter team name" aria-label="Team name">
+            <div class="tb-mode-group" role="group" aria-label="Team builder mode">
+              <button type="button" class="tb-mode-btn active" data-team-mode="standard" aria-pressed="true">STANDARD</button>
+              <button type="button" class="tb-mode-btn" data-team-mode="clash" aria-pressed="false">ULTIMATE CLASH</button>
+            </div>
+          </div>
+          <div class="tb-toolbar-actions">
+            <button type="button" class="btn btn-primary tb-save-btn" id="team-save">Save</button>
+            <button type="button" class="btn btn-quiet tb-act-btn" id="team-export">Share</button>
+            <button type="button" class="btn btn-quiet tb-act-btn" id="team-my-teams">My Teams</button>
+            <div class="tb-more-wrap">
+              <button type="button" class="btn btn-quiet tb-more-btn" id="team-more-btn" aria-haspopup="menu" aria-expanded="false" aria-label="More team actions">⋯</button>
+              <div class="tb-more-menu" id="team-more-menu" role="menu" hidden>
+                <button type="button" role="menuitem" id="team-suggest">Auto-suggest leader</button>
+                <button type="button" role="menuitem" id="team-friend">Choose Friend / Sub-Leader</button>
+                <button type="button" role="menuitem" id="team-clear">Clear team</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="tb-workbench">
+          <div class="tb-arena-shell">
+            <div class="tb-arena" id="team-slots"></div>
+          </div>
+          <aside class="tb-inspector-shell" aria-label="Team analysis inspector">
+            <div class="tb-inspector-tabs" role="tablist" aria-label="Team inspector tabs">
+              <button type="button" role="tab" class="tb-tab-btn active" data-inspector-tab="overview" aria-selected="true">Overview</button>
+              <button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="rotations" aria-selected="false">Rotations</button>
+              <button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="links" aria-selected="false">Links</button>
+              <button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="categories" aria-selected="false">Categories</button>
+            </div>
+            <div class="tb-inspector-body" id="tb-inspector-body"></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="view-training" class="view">
+        <div class="page-head compact-head"><div><div class="eyebrow"><span class="eyebrow-line"></span> GRAVITY CHAMBER <span class="eyebrow-tag">TRAINING / 01</span></div><h1>Training <em>lab</em></h1><p class="lede">Prioritize Awakening levels, Super Attack targets, and training materials across your box.</p></div><div class="head-actions"><button class="btn btn-quiet" id="refresh-plan">Refresh plan</button></div></div>
+        <div class="training-summary" id="training-summary"></div>
+        <div class="training-layout"><div class="training-main"><div class="panel-title-row"><div><span class="section-kicker">AWAKENING PRIORITY QUEUE</span><h2>Cards that need attention</h2></div><select id="training-sort" aria-label="Sort training queue"><option value="priority">Sort: priority</option><option value="name">Sort: name</option></select></div><div id="upgrade-list"></div></div>
+          <aside class="resource-aside"><span class="section-kicker">QUICK ROUTES</span><h2>Find materials</h2><p>Track the resources you need and open a current reference when planning upgrades.</p><div id="materials-list"></div></aside>
+        </div>
+      </section>
+
+      <section id="view-events" class="view">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> BATTLE RADAR &amp; IMMUNITIES <span class="eyebrow-tag">INTEL / 01</span></div>
+            <h1>Events &amp; <em>cheat sheets</em></h1>
+            <p class="lede">Active and upcoming Challenge, Red Zone, Supreme Magnificent Battle, and EZA events with boss phases, immunities, and box readiness.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-quiet" id="events-force-refresh"><span>⟳</span> Refresh events</button>
+          </div>
+        </div>
+        <div class="events-filter-bar">
+          <div class="filter-pill-group" id="events-category-pills">
+            <span class="filter-group-label">CATEGORY</span>
+            <button type="button" class="filter-chip active" data-event-cat="all">All</button>
+            <button type="button" class="filter-chip" data-event-cat="challenge">Challenge &amp; Red Zone</button>
+            <button type="button" class="filter-chip" data-event-cat="eza">Z-Battle / EZA</button>
+            <button type="button" class="filter-chip" data-event-cat="growth">Growth &amp; Story</button>
+          </div>
+          <div class="search-wrap events-search-wrap">
+            <span class="search-icon">⌕</span>
+            <input id="events-search" type="search" placeholder="Search events by boss, title, or category…">
+          </div>
+        </div>
+        <div class="events-stats-ribbon" id="events-stats-ribbon">
+          <div class="stat-pill"><span class="lbl">ACTIVE EVENTS</span><b id="events-count-total">0</b></div>
+          <div class="stat-pill"><span class="lbl">CHALLENGE &amp; RED ZONE</span><b id="events-count-challenge">0</b></div>
+          <div class="stat-pill"><span class="lbl">EZAs AVAILABLE</span><b id="events-count-eza">0</b></div>
+          <div class="stat-pill stat-pill-sync"><span class="lbl">REGION</span><b id="events-region-label">GLOBAL</b></div>
+        </div>
+        <div class="intel-content-layout">
+          <div class="intel-main-column">
+            <div id="events-cards-grid" class="events-cards-grid"></div>
+            <div id="events-empty-state" class="empty-state" hidden>
+              <h3>No events loaded yet</h3>
+              <p>Click "Update Intel" in the top bar or "Refresh events" to fetch live events from your Oracle Cloud feed server or the web fallback.</p>
+              <button class="btn btn-primary" id="events-empty-trigger">Check live Dokkan events</button>
+            </div>
+          </div>
+          <aside class="intel-inspector-column" id="event-detail-panel" aria-label="Selected event cheat sheet">
+            <div class="inspector-card" id="event-detail-empty">
+              <div class="inspector-kicker">CHEAT SHEET INSPECTOR</div>
+              <h3>Select an event</h3>
+              <p>Choose any Red Zone, Supreme Magnificent Battle, or EZA from the list to inspect boss phases, immunities (Dodge cancel, Slot lock, AoE supers), weaknesses, and your box readiness.</p>
+            </div>
+            <div class="inspector-card" id="event-detail-content" hidden></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="view-banners" class="view">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> SUMMONS &amp; PROBABILITY LAB <span class="eyebrow-tag">INTEL / 02</span></div>
+            <h1>Banners &amp; <em>summons</em></h1>
+            <p class="lede">Live Global &amp; JP Dokkan summons with banner artwork, countdowns, coin rewards, and click-to-open Summon Simulator &amp; odds modals.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-quiet" id="banners-force-refresh"><span>⟳</span> Refresh banners</button>
+          </div>
+        </div>
+
+        <div class="summons-toolbar">
+          <div class="summons-tabs" id="banners-category-tabs" role="tablist" aria-label="Summon banner categories">
+            <button type="button" class="summon-tab-btn active" role="tab" aria-selected="true" data-banner-cat="1">RECOMMENDED</button>
+            <button type="button" class="summon-tab-btn" role="tab" aria-selected="false" data-banner-cat="2">DRAGON STONE</button>
+            <button type="button" class="summon-tab-btn" role="tab" aria-selected="false" data-banner-cat="3">TICKET</button>
+            <button type="button" class="summon-tab-btn" role="tab" aria-selected="false" data-banner-cat="4">FRIEND PTS.</button>
+          </div>
+
+          <div class="summons-search-row">
+            <div class="summons-search-box">
+              <input id="banners-search" type="search" placeholder="Search summons, characters, or coins..." autocomplete="off" aria-label="Search summons">
+              <span class="summons-search-icon" aria-hidden="true">⌕</span>
+            </div>
+            <div class="active-only-wrap on" id="banners-active-only-wrap" role="button" tabindex="0" aria-label="Toggle show active banners only">
+              <span class="active-only-lbl">ACTIVE ONLY</span>
+              <button type="button" class="active-only-switch on" id="banners-active-only" role="switch" aria-checked="true" aria-label="Show active banners only" tabindex="-1">
+                <span class="switch-knob"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="summons-grid-stage">
+          <div class="banners-cards-grid" id="banners-cards-grid"></div>
+          <div class="banners-empty-state" id="banners-empty-state" hidden>
+            <div class="empty-icon">✦</div>
+            <h3 id="banners-empty-title">No summons match your filters</h3>
+            <p id="banners-empty-desc">Try switching categories, clearing your search query, toggling Active Only off, or refreshing the live feed.</p>
+            <div class="banners-empty-actions">
+              <button type="button" class="btn btn-quiet" id="banners-show-all-btn">Show expired banners</button>
+              <button type="button" class="btn btn-primary" id="banners-empty-refresh-btn">⟳ Sync Live Banners</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-news" class="view">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> INTELLIGENCE FEED &amp; SCHEDULE <span class="eyebrow-tag">INTEL / 03</span></div>
+            <h1>News &amp; <em>schedule</em></h1>
+            <p class="lede">Official announcements, upcoming data downloads (DDL), campaign countdowns, and cross-source database links.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-quiet" id="news-force-refresh"><span>⟳</span> Refresh news</button>
+          </div>
+        </div>
+        <div class="news-layout-grid">
+          <div class="news-main-column">
+            <div class="schedule-section">
+              <div class="panel-title-row">
+                <div>
+                  <span class="section-kicker">RELEASE SCHEDULE &amp; COUNTDOWNS</span>
+                  <h2>Upcoming campaigns &amp; DDL</h2>
+                </div>
+              </div>
+              <div class="schedule-cards-grid" id="schedule-cards-grid"></div>
+            </div>
+            <div class="announcements-section">
+              <div class="panel-title-row">
+                <div>
+                  <span class="section-kicker">OFFICIAL ANNOUNCEMENTS</span>
+                  <h2>Dokkan news bulletin</h2>
+                </div>
+              </div>
+              <div class="news-feed-list" id="news-feed-list"></div>
+            </div>
+          </div>
+          <aside class="news-aside-column">
+            <div class="cross-sources-card">
+              <div class="inspector-kicker">DOKKAN COMMUNITY DATABASE HUB</div>
+              <h3>Cross-source quick routes</h3>
+              <p>Direct deep links to the top community data hubs for game files, damage calculators, and stage guides:</p>
+              <div class="source-links-grid">
+                <a href="https://dokkaninfo.com" target="_blank" rel="noopener noreferrer" class="source-link-tile">
+                  <div class="source-head"><b>DokkanInfo</b><span class="ext-icon">↗</span></div>
+                  <p>HD card assets, asset IDs, upcoming DDL files, and mission rewards.</p>
+                </a>
+                <a href="https://dokkandb.com" target="_blank" rel="noopener noreferrer" class="source-link-tile">
+                  <div class="source-head"><b>DokkanDB</b><span class="ext-icon">↗</span></div>
+                  <p>In-depth unit stats, APT damage calculations, and enemy phase stats.</p>
+                </a>
+                <a href="https://dokkan.fyi" target="_blank" rel="noopener noreferrer" class="source-link-tile">
+                  <div class="source-head"><b>DOKKAN.FYI</b><span class="ext-icon">↗</span></div>
+                  <p>Community ratings, full markdown card kits, and character search.</p>
+                </a>
+                <a href="https://dbz-dokkanbattle.fandom.com" target="_blank" rel="noopener noreferrer" class="source-link-tile">
+                  <div class="source-head"><b>DBZ Dokkan Wiki</b><span class="ext-icon">↗</span></div>
+                  <p>Comprehensive event cheat sheets, drop rate guides, and category lists.</p>
+                </a>
+              </div>
+            </div>
+            <div class="sync-status-card" id="sync-status-card">
+              <div class="inspector-kicker">INTEL ENGINE &amp; FALLBACK</div>
+              <h3>Sync configuration</h3>
+              <div class="sync-detail-rows">
+                <div class="sync-row"><span>ACTIVE SOURCE</span><b id="sync-active-source-badge">Web Fallback Proxy</b></div>
+                <div class="sync-row"><span>LAST UPDATED</span><b id="sync-last-time-badge">Never</b></div>
+                <div class="sync-row"><span>ORACLE SERVER</span><b id="sync-oracle-status-badge">Not configured</b></div>
+              </div>
+              <button type="button" class="btn btn-quiet btn-full" id="sync-open-config-btn">⚙ Configure Oracle Cloud / Web Sync</button>
+            </div>
+          </aside>
+        </div>
+      </section>
+      <footer class="app-footer"><span>FAN-MADE DOKKAN &amp; LEGENDS COMPANION • NOT AFFILIATED WITH BANDAI NAMCO</span><span>CAPSULE LOCAL VAULT</span></footer>
+    </main>
+  </div>
+
+  <input type="file" id="import-file" class="native-file-input" accept=".json,.csv,.txt,application/json,text/csv">
+  <input type="file" id="image-file" class="native-file-input" accept="image/*" multiple>
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <script src="js/senzu-ledger.bundle.js"></script>
+</body>
+</html>
