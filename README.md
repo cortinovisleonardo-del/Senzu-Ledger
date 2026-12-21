@@ -40,13 +40,27 @@ Toggle between **GLOBAL** and **JP** releases from the top bar and click **Updat
 
 > No API keys or `.env` configuration are required to run Senzu Ledger locally.
 
-### 1. Clone and install dependencies
+### 1. Clone into a new install directory
+
+Creates a new `Senzu-Ledger` folder in your home directory, clones the repository into it, and installs dependencies.
+
+**macOS / Linux:**
 
 ```bash
-git clone <your-repo-url>
-cd <your-repo-folder>
+mkdir -p ~/Senzu-Ledger && git clone https://github.com/cortinovisleonardo-del/Senzu-Ledger.git ~/Senzu-Ledger
+cd ~/Senzu-Ledger
 npm install
 ```
+
+**Windows (PowerShell):**
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$HOME\Senzu-Ledger" | Out-Null; git clone https://github.com/cortinovisleonardo-del/Senzu-Ledger.git "$HOME\Senzu-Ledger"
+cd "$HOME\Senzu-Ledger"
+npm install
+```
+
+> To install somewhere else, replace `Senzu-Ledger` (or the full path) with your preferred empty folder path.
 
 ### 2. Choose how you want to run it
 
