@@ -1,13 +1,19 @@
 {
-  "name": "react-example",
+  "name": "senzu-ledger",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "build:bundle": "node scripts/build-bundle.mjs",
     "build:portable": "node scripts/build-portable.mjs",
+    "build:all": "node scripts/build-bundle.mjs && node scripts/build-portable.mjs && vite build",
+    "intel:server": "node scripts/oracle-feed-server.mjs",
+    "test": "tsx --test src/ledger.test.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
