@@ -73,3 +73,23 @@ jobs:
           --title "Senzu Ledger 1.0.${{ github.run_number }}" --generate-notes --latest
         env:
           GH_TOKEN: ${{ github.token }}
+
+  install:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - name: Install with the line from the README, then update while the app is running
+        shell: powershell
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\Senzu Ledger\Senzu-Ledger.exe"
+          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 5
+          if ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/).Content -notmatch 'senzu-portable-app') { throw 'The installed app did not serve its page.' }
+          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+          if (-not $app.WaitForExit(5000)) { throw 'The update left the old copy running.' }
+          foreach ($place in 'Programs', 'Desktop') {
+            $link = Join-Path ([Environment]::GetFolderPath($place)) 'Senzu Ledger.lnk'
+            if ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne $exe) { throw "Bad shortcut: $link" }
+          }
+          if (Test-Path "$exe.download") { throw 'The download was left behind.' }
