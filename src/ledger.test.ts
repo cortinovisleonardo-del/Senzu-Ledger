@@ -72,7 +72,7 @@ test('02-box-and-details helpers compute initials, progress, needsWork, palette,
   assert.equal(helpers.needsWork({ rarity: 'UR', level: 120, sa: 10 }), false);
   assert.equal(helpers.progress({ rarity: 'UR', level: 120, sa: 10 }), 100);
   assert.equal(helpers.progress({ rarity: 'UR', level: 60, sa: 5 }), 50);
-  assert.match(helpers.palette({ type: 'STR' }), /--art-a:#ff7171/);
+  assert.match(helpers.palette({ type: 'STR' }), /--art-a:#d9483f/);
   assert.match(helpers.art({ name: 'Goku', type: 'AGL' }, 'slot-art'), /class="slot-art"/);
 });
 
@@ -126,7 +126,7 @@ function loadStateAndCatalogHelpers() {
     'fetch',
     'URLSearchParams',
     'AbortSignal',
-    `var senzuCatalogHeartbeat = 1;\n${stripIifeHead}\n${src04a}\nreturn { state, window, resolveLocalAsset, hydrateFromPortableSeed, extractDirectFYIId, cardAssetId, cardThumbUrl, cardCutinUrl, fixCardImageUrl, matchesNameOrTitle, getCardAnimationTags, getCardStatusIcons, dokkanStatusIconUrl, getCardAwakeningArts, getAvailableEzaTiers, resolveStageKit, computePairSynergy, extractSupportPassive, findCompatibleBoxUnits, markdownClean, parsePublicFYICard, typed, altArtSignature, getActiveArtId, getActiveThumbUrl, mergeAltArtPair, mergeAltArtList, enrichBoxFromCatalog, DOKKAN_SUPPORT_MEMORIES, getEffectiveSecondLeaderId, activeLeaderSkillText, parseLeaderSkillClauses, evaluateLeaderSkillOnUnit, evaluateSlotLeaderBuffs, computeAllRotationTurns, computeTeamSynergyBreakdown };`,
+    `var senzuCatalogHeartbeat = 1;\n${stripIifeHead}\n${src04a}\nreturn { state, window, resolveLocalAsset, hydrateFromPortableSeed, extractDirectFYIId, cardAssetId, cardThumbUrl, cardCutinUrl, fixCardImageUrl, matchesNameOrTitle, getCardAnimationTags, getCardStatusIcons, dokkanStatusIconUrl, getCardAwakeningArts, getAvailableEzaTiers, resolveStageKit, computePairSynergy, extractSupportPassive, findCompatibleBoxUnits, persistedState, markdownClean, parsePublicFYICard, typed, altArtSignature, getActiveArtId, getActiveThumbUrl, mergeAltArtPair, mergeAltArtList, enrichBoxFromCatalog, DOKKAN_SUPPORT_MEMORIES, getEffectiveSecondLeaderId, activeLeaderSkillText, parseLeaderSkillClauses, evaluateLeaderSkillOnUnit, evaluateSlotLeaderBuffs, computeAllRotationTurns, computeTeamSynergyBreakdown };`,
   );
   return factory(winStub, docStub, storageStub, async () => ({ ok: false }), URLSearchParams, AbortSignal);
 }
@@ -697,7 +697,7 @@ test('resolveLocalAsset, extractDirectFYIId, and hydrateFromPortableSeed handle 
   assert.ok(h.window.__SENZU_PENDING_PORTABLE_SEED__);
 });
 
-test('portable HTML builder embeds assets, excludes aistudio screenshots, and escapes closing script tags', async () => {
+test('portable HTML builder embeds assets and fonts, and escapes closing script tags', async () => {
   const mod = await import('../scripts/portable-builder.mjs');
   const payload = mod.collectPortablePayload(process.cwd());
   assert.ok(payload.cssText.includes('.portable-share-panel'), 'Portable CSS should include share panel rules');
@@ -705,9 +705,6 @@ test('portable HTML builder embeds assets, excludes aistudio screenshots, and es
   const assetsMap = payload.assets as Record<string, string>;
   assert.ok(assetsMap['SenzuPointer.png']?.startsWith('data:image/png;base64,'), 'Cursor PNG must be embedded');
   assert.ok(assetsMap['assets/dokkan-icons/guard.png']?.startsWith('data:image/png;base64,'), 'Status icon must be embedded');
-  for (const key of Object.keys(assetsMap)) {
-    assert.equal(key.startsWith('assets/aistudio/'), false, `Should exclude user screenshot ${key}`);
-  }
 
   const html = mod.assemblePortableHtml({
     ...payload,
@@ -721,7 +718,8 @@ test('portable HTML builder embeds assets, excludes aistudio screenshots, and es
   assert.ok(html.includes('<template id="senzu-portable-shell">'));
   assert.ok(html.includes('window.__SENZU_PORTABLE_ASSETS__='));
   assert.ok(html.includes('<script id="senzu-portable-seed" type="application/json">'));
-  assert.equal(html.includes('../SenzuPointer.png'), false, 'Relative CSS asset URLs must be inlined as base64 data URLs');
+  assert.ok(html.includes('id="i-refresh"'), 'Icon sprite must travel with the portable page');
+  assert.equal(/url\("?\.\.\//.test(html), false, 'Relative CSS asset URLs must be inlined as base64 data URLs');
   assert.equal(html.includes('</script><script>alert(1)'), false, 'Closing script tags inside JSON must be escaped');
 });
 
@@ -1242,17 +1240,17 @@ test('Live Intel: setView switches cleanly to events, banners, and news and upda
 
   instance.setView('events');
   assert.equal(instance.getActiveView(), 'events');
-  assert.equal(crumbEl.textContent, 'EVENTS & CHEAT SHEETS');
+  assert.equal(crumbEl.textContent, 'Events');
   assert.equal(renderedEvents, true);
 
   instance.setView('banners');
   assert.equal(instance.getActiveView(), 'banners');
-  assert.equal(crumbEl.textContent, 'BANNERS & SUMMONS');
+  assert.equal(crumbEl.textContent, 'Summons');
   assert.equal(renderedBanners, true);
 
   instance.setView('news');
   assert.equal(instance.getActiveView(), 'news');
-  assert.equal(crumbEl.textContent, 'NEWS & SCHEDULE');
+  assert.equal(crumbEl.textContent, 'News');
   assert.equal(renderedNews, true);
 });
 
@@ -1402,6 +1400,7 @@ test('Live Intel: DokkanDB-style Summons grid markup, filtering, countdowns, and
     'typed',
     'renderStats',
     'renderBox',
+    'icon',
     `${intelJs}\nreturn { unwrapIntelFeedPayload, getFilteredBanners, formatDdbCountdown, formatDdbDateParts, openBannerSimulatorModal };`,
   );
 
@@ -1417,6 +1416,7 @@ test('Live Intel: DokkanDB-style Summons grid markup, filtering, countdowns, and
     (x: unknown) => x,
     () => {},
     () => {},
+    () => '',
   );
 
   const unwrapped = h.unwrapIntelFeedPayload({ ok: true, feed: { events: [], banners: [{ id: 'b1' }], news: [], schedule: [] } });
@@ -1466,7 +1466,10 @@ test('Live Intel: DokkanDB-style Summons grid markup, filtering, countdowns, and
   assert.match(modalRootChildren[0].innerHTML, /id="sim-multi-btn"/);
 });
 
-test('Live Intel: scraper module parses live wiki markup and returns events, banners, and schedule', async () => {
+test('Live Intel: scraper module parses live wiki markup and returns events, banners, and schedule', async (t) => {
+  const hosts = ['https://api.dokkandb.com', 'https://dbz-dokkanbattle.fandom.com/api.php'];
+  const answers = await Promise.all(hosts.map((u) => fetch(u, { signal: AbortSignal.timeout(8000) }).then((r) => r.status !== 403 && r.status < 500, () => false)));
+  if (answers.includes(false)) return t.skip('DokkanDB or Dokkan Wiki cannot be reached from here');
   const { scanLiveIntel } = await import('../scripts/intel-scraper.mjs');
   const feed = await scanLiveIntel({ region: 'global', maxEventDetails: 2, maxBannerDetails: 2 });
   assert.ok(Array.isArray(feed.events), 'feed.events is an array');
@@ -1594,3 +1597,54 @@ test('Dossier popup preserves list/catalog fallback portrait URLs, JP CDN assets
   assert.equal(parentClasses.has('has-art'), false);
 });
 
+
+test('save keeps the box and units a team points at, and drops session data and the rest of the catalog', () => {
+  const h = loadStateAndCatalogHelpers();
+  h.state.box = [{ id: '1', name: 'Owned', _selectedArtIdx: 2 }];
+  h.state.catalog = [{ id: '1', name: 'Owned' }, { id: '2', name: 'Friend' }, { id: '3', name: 'Neither' }];
+  h.state.friend = '2';
+  h.state.intelData = { events: [1] };
+  const saved = h.persistedState();
+  assert.deepEqual(saved.box, [{ id: '1', name: 'Owned' }]);
+  assert.deepEqual(saved.catalog.map((c: { id: string }) => c.id), ['2']);
+  assert.equal('intelData' in saved, false);
+});
+
+// The original update-button bug: an empty answer from the first source counted as success and wiped good data.
+function loadSync(answer: (url: string) => unknown) {
+  const intelJs = fs.readFileSync(path.resolve(process.cwd(), 'public/js/04b-live-intel.js'), 'utf8');
+  const state: Record<string, any> = { region: 'global', box: [], intelData: { events: [{ id: 'old', title: 'Old' }], banners: [], news: [], schedule: [] } };
+  const toasts: string[] = [];
+  const store: Record<string, string> = {};
+  const doc = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} };
+  const sync = new Function(
+    'window', 'document', 'localStorage', 'state', 'save', 'toast', 'escapeHtml', 'esc', 'typed', 'renderStats', 'renderBox', 'icon', 'fetch',
+    `${intelJs}\nreturn syncLiveIntel;`,
+  )(
+    { location: { protocol: 'http:', origin: 'http://localhost' } }, doc,
+    { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } },
+    state, () => {}, (_m: string, kind: string) => { toasts.push(kind); }, String, String, (x: unknown) => x, () => {}, () => {}, () => '',
+    async (url: string) => {
+      const body = answer(url);
+      if (!body) throw new Error('unreachable');
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+    },
+  );
+  return { sync, state, toasts, store };
+}
+const EMPTY_FEED = { ok: true, feed: { events: [], banners: [], news: [], schedule: [] } };
+
+test('Update skips a source that answers with nothing and uses the next one', async () => {
+  const s = loadSync((url) => url.startsWith('/api/intel/feed') ? EMPTY_FEED
+    : url.startsWith('http://127.0.0.1:43871/api/intel/feed') ? { ok: true, feed: { events: [{ id: 'new', title: 'New' }], banners: [], news: [], schedule: [] } } : null);
+  assert.equal(await s.sync({ force: true }), true);
+  assert.equal(s.state.intelData.events[0].id, 'new');
+});
+
+test('Update keeps the old data and reports an error when no source has anything', async () => {
+  const s = loadSync((url) => (url.includes('/api/intel/feed') ? EMPTY_FEED : null));
+  assert.equal(await s.sync({ force: true }), false);
+  assert.equal(s.state.intelData.events[0].id, 'old');
+  assert.deepEqual(s.toasts, ['error']);
+  assert.deepEqual(s.store, {});
+});

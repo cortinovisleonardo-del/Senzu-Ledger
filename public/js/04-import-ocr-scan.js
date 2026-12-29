@@ -68,7 +68,7 @@ var result=liveCandidates(text), found=result.candidates;
 if(!found.length){
   if(stage)stage.classList.add('scan-miss');
 if(readout)readout.textContent='NO LOCK  /  TRY A DETAIL SCREEN';
-target.innerHTML='<div class="live-scan-empty">No clear card names found in this frame. The box grid often shows artwork without names;open a character detail screen and capture again.</div>';
+target.innerHTML='<div class="live-scan-empty">No card names in this frame. The box grid shows art only, so open a card page in the game and capture again.</div>';
 return;
 }
 if(stage)stage.classList.add('scan-lock');
@@ -76,7 +76,7 @@ if(readout)readout.textContent='LOCK ACQUIRED  /  REVIEW THE MATCHES';
 var details=result.candidates.length===1&&(result.level||result.sa)?'<small class="live-scan-stats">Visible values: '+(result.level?'Level '+result.level:'')+(result.level&&result.sa?' · ':'')+(result.sa?'SA '+result.sa:'')+'</small>':'';
 target.innerHTML='<div class="live-scan-detected"><div class="live-scan-detected-head"><b>'+found.length+' likely character match'+(found.length===1?'':'es')+'</b><small>Compare the preview, then confirm</small></div>'+found.map(function(item){
   var c=item.card,owned=Boolean(ownedById(c.id));
-return '<label class="live-scan-row"><input type="checkbox" data-live-id="'+esc(c.id)+'"><span class="scout-card-art">'+art(c,'scout-thumb')+'</span><span><b>'+esc(c.name)+'</b><small>'+esc(c.title||'')+' · '+Math.round(item.score*100)+'% text match'+(owned?' · already owned':'')+'</small></span><i>'+(owned?'UPDATE':'ADD')+'</i></label>';
+return '<label class="live-scan-row"><input type="checkbox" data-live-id="'+esc(c.id)+'"><span class="scout-card-art">'+art(c,'scout-thumb')+'</span><span><b>'+esc(c.name)+'</b><small>'+esc(c.title||'')+' · '+Math.round(item.score*100)+'% text match'+(owned?' · already owned':'')+'</small></span><i>'+(owned?'Update':'Add')+'</i></label>';
 }).join('')+details+'<button class="btn btn-primary live-scan-apply" id="live-scan-apply" disabled>Confirm selected characters</button></div>';
 var apply=$('#live-scan-apply');
 $$('input[data-live-id]','#live-scan-results').forEach(function(input){
@@ -342,6 +342,9 @@ while(state.team.length<6)state.team.push(null);
 }
 if(data.teamName)state.teamName=data.teamName;
 state.friend=data.friend||null;
+state.subLeader=data.subLeader?String(data.subLeader):null;
+state.teamMode=data.teamMode==='clash'?'clash':'standard';
+state.supportMemory=data.supportMemory&&data.supportMemory.name?data.supportMemory:null;
 if(Array.isArray(data.savedTeams))state.savedTeams=data.savedTeams;
 if(data.resources&&typeof data.resources==='object')state.resources=data.resources;
 save();
@@ -407,17 +410,17 @@ return {
   added:added,extras:extras,unmatched:unmatched,partial:partial};
 }
 function openImport() {
-  showModal('Bring in your box','IMPORT / REVIEW', '<div class="import-drop" id="import-drop"><div><span>⇧</span><b>Drop a JSON or CSV backup here</b><small>or choose a file from this device</small><div style="margin-top:11px"><label class="btn btn-quiet file-picker-label" for="import-file">Choose file</label></div></div></div><div class="import-options"><div class="import-option"><b>Screenshot OCR + icon scan</b><p>Reads names when visible. If text cannot identify cards, it compares card tiles against images indexed from DOKKAN.FYI. On the FYI list, choose “Index visible cards”;shift-click an individual + to index only one.</p><label class="text-btn file-picker-label" for="image-file">Choose screenshots ↗</label></div></div><div class="import-note"><b>Privacy:</b> Screenshots are processed locally. Icon scan needs FYI references first and asks you to confirm matches before adding cards.</div><div id="import-preview"></div><div class="modal-actions"><button class="btn btn-quiet" data-close>Cancel</button><button class="btn btn-primary" id="confirm-import" disabled>Import matched cards</button></div>');
+  showModal('Bring in your box','', '<div class="import-drop" id="import-drop">'+icon('upload')+'<div><b>Drop a backup file here</b><small>JSON or CSV</small></div><label class="btn btn-primary file-picker-label" for="import-file" tabindex="0">Choose file</label></div><div class="import-options"><div class="import-option"><b>From screenshots</b><p>Reads any card names it can see, then compares the art with the card pictures you have indexed. You confirm every match.</p><label class="text-btn file-picker-label" for="image-file" tabindex="0">Choose screenshots</label></div></div><div class="import-note"><b>Privacy:</b> Screenshots are processed locally. Nothing is uploaded.</div><div id="import-preview"></div><div class="modal-actions"><button class="btn btn-quiet" data-close>Cancel</button><button class="btn btn-primary" id="confirm-import" disabled>Import matched cards</button></div>');
 var scanPanel=document.createElement('section');
 scanPanel.className='live-scan-panel';
-scanPanel.innerHTML='<div class="live-scan-heading"><div><span class="section-kicker">LIVE SCREEN ANALYZER</span><b>Scan the mirrored game</b><p>Share a phone mirror window;Senzu checks frames every few seconds for visible character names and progress text. Load the card catalog first for the best matches.</p></div><span class="live-scan-badge">LOCAL OCR</span></div><div class="live-scan-controls"><button class="text-btn" id="live-scan-start">Share mirror window</button><button class="text-btn hidden" id="live-scan-stop">Stop live scan</button><span id="live-scan-status">Waiting for screen selection. Choose your phone mirror window in the browser prompt.</span></div><div id="live-scan-results"></div>';
-scanPanel.querySelector('.live-scan-heading p').textContent='Share the MirrorSim or Senzu Android Mirror window, then click Capture & Scan when you are ready. Load the card catalog first for the best matches.';
+scanPanel.innerHTML='<div class="live-scan-heading"><div><b>From your phone screen</b><p></p></div></div><div class="live-scan-controls"><button class="text-btn" id="live-scan-start">Share mirror window</button><button class="text-btn hidden" id="live-scan-stop">Stop live scan</button><span id="live-scan-status"></span></div><div id="live-scan-results"></div>';
+scanPanel.querySelector('.live-scan-heading p').textContent='Mirror your phone to this computer, share that window, then capture a card page. Load the card catalog first so names can be matched.';
 $('#import-preview').before(scanPanel);
 var captureButton=document.createElement('button');
 captureButton.type='button';
 captureButton.id='live-scan-capture';
 captureButton.className='text-btn hidden';
-captureButton.textContent='Capture & Scan Now';
+captureButton.textContent='Capture and read';
 $('#live-scan-stop').after(captureButton);
 captureButton.onclick=function(){
   if(liveScanSession)scanLiveFrame(liveScanSession);
@@ -425,10 +428,10 @@ captureButton.onclick=function(){
 var stage=document.createElement('div');
 stage.id='live-scan-stage';
 stage.className='live-scan-stage hidden';
-stage.innerHTML='<canvas id="live-scan-preview" aria-label="Captured MirrorSim frame preview"></canvas><div class="scouter-overlay"><i class="scouter-corner top-left"></i><i class="scouter-corner top-right"></i><i class="scouter-corner bottom-left"></i><i class="scouter-corner bottom-right"></i><div class="scouter-reticle"><span class="scouter-sweep"></span><b>✦</b></div><div class="scouter-readout" id="scouter-readout">SCOUTER STANDBY</div><div class="scouter-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>';
+stage.innerHTML='<canvas id="live-scan-preview" aria-label="Captured MirrorSim frame preview"></canvas><div class="scouter-overlay"><i class="scouter-corner top-left"></i><i class="scouter-corner top-right"></i><i class="scouter-corner bottom-left"></i><i class="scouter-corner bottom-right"></i><div class="scouter-reticle"><span class="scouter-sweep"></span></div><div class="scouter-readout" id="scouter-readout">Ready</div><div class="scouter-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>';
 $('#live-scan-results').before(stage);
 var privacy=$('.import-note');
-if(privacy)privacy.innerHTML='<b>Privacy:</b> The browser asks before opening a screenshot. OCR and image matching run in this browser;screenshots are not uploaded.';
+if(privacy)privacy.innerHTML='Screenshots are read in this browser and never uploaded.';
 var file=$('#import-file'), images=$('#image-file');
 $('#live-scan-start').onclick=startLiveScan;
 $('#live-scan-stop').onclick=function(){
@@ -515,15 +518,16 @@ if(raw.id||raw.cardId||raw.card_id||raw.cardID||raw.name||raw.title||raw.subtitl
 });
 importPreview={
   data:data};
-$('#import-preview').innerHTML='<div class="import-preview">'+esc(file.name)+' · '+arr.length+' rows · '+matches+' catalog matches'+(identified>matches?' · '+(identified-matches)+' will be added as partial records':'')+(state.catalog.length?'':' · load catalog first for automatic card matching')+'</div>';
+var isBackup=data.format==="senzu-ledger";
+$('#import-preview').innerHTML='<div class="import-preview">'+esc(file.name)+': '+(isBackup?identified+' cards, with teams and materials.':arr.length+' rows, '+matches+' found in the catalog'+(identified>matches?', '+(identified-matches)+' added with only what the file says':'')+'.'+(state.catalog.length?'':' Load the card catalog first to fill in the rest.'))+'</div>';
 $('#confirm-import').disabled=arr.length===0;
-$('#confirm-import').textContent='Import '+identified+' identified cards';
+$('#confirm-import').textContent='Import '+identified+(identified===1?' card':' cards');
 } catch(e) {
   toast('Could not read this backup: '+e.message,'error');
 }
   }
 function showUnmatched(items) {
-  showModal('A few cards need kit data','IMPORT REPORT', '<p class="lede">These cards were added to your box, but did not match the current catalog. Their imported names and IDs are saved;open each card to edit it or load a fuller card record later.</p><div class="import-preview">'+items.slice(0,50).map(esc).join('\n')+(items.length>50?'\n… and '+(items.length-50)+' more':'')+'</div><div class="modal-actions"><button class="btn btn-primary" data-close>Done</button></div>');
+  showModal('A few cards need kit data','', '<p class="lede">They are in your box, but the catalog has no match for them. Open a card to fill it in yourself.</p><div class="import-preview">'+items.slice(0,50).map(esc).join('\n')+(items.length>50?'\n… and '+(items.length-50)+' more':'')+'</div><div class="modal-actions"><button class="btn btn-primary" data-close>Done</button></div>');
 $('[data-close]').onclick=closeModal;
 }
 function imageHash(img, sx, sy, sw, sh, canvas, ctx) {
@@ -632,7 +636,7 @@ return Object.keys(bestById).map(function(k){
 function renderVisualImport(matches,ocrText,ocrLineCount){
   var root=$('#import-preview');
 if(!matches.length){
-  root.innerHTML='<div class="import-preview">'+(ocrLineCount?'OCR read '+ocrLineCount+' text lines. ':'')+'No icon match was strong enough. For image matching, Shift+click the orange + on DOKKAN.FYI cards first to build the reference set;crop a single card tile if a full box image has too many UI overlays.</div>';
+  root.innerHTML='<div class="import-preview">'+(ocrLineCount?'OCR read '+ocrLineCount+' text lines. ':'')+'No icon match was strong enough. Try a screenshot of one card page, where its name is visible.</div>';
 importPreview=null;
 $('#confirm-import').disabled=true;
 $('#confirm-import').textContent='No matches to import';
@@ -640,8 +644,8 @@ return;
 }
     importPreview={
   visual:matches};
-root.innerHTML='<div class="import-preview">Found '+matches.length+' possible text or image match(es). Review each suggestion;image scores are approximate.</div>'+matches.map(function(m){
-  return '<label class="live-scan-row"><input type="checkbox" data-visual-id="'+esc(m.card.id)+'"><span class="scout-card-art">'+art(m.card,'scout-thumb')+'</span><span><b>'+esc(m.card.name)+'</b><small>'+esc(m.card.title||'')+' · '+Math.round(m.score*100)+'% '+esc(m.method||'image')+' match'+(ownedById(m.card.id)?' · already in box':'')+'</small></span><i>REVIEW</i></label>';
+root.innerHTML='<div class="import-preview">'+matches.length+(matches.length===1?' possible match':' possible matches')+'. Tick the ones that are right.</div>'+matches.map(function(m){
+  return '<label class="live-scan-row"><input type="checkbox" data-visual-id="'+esc(m.card.id)+'"><span class="scout-card-art">'+art(m.card,'scout-thumb')+'</span><span><b>'+esc(m.card.name)+'</b><small>'+esc(m.card.title||'')+' · '+Math.round(m.score*100)+'% '+esc(m.method||'image')+' match'+(ownedById(m.card.id)?' · already in box':'')+'</small></span></label>';
 }).join('');
 $$('#import-preview input[data-visual-id]').forEach(function(input){
   input.onchange=function(){
@@ -860,6 +864,8 @@ async function collectClientPortableManifest() {
     if (assetPaths.indexOf(p) < 0) assetPaths.push(p);
   });
 
+  cssChunks.join('').replace(/url\("?\.\.\/(assets\/[^")]+)/g, function (_, p) { if (assetPaths.indexOf(p) < 0) assetPaths.push(p); });
+
   var assets = {};
   await Promise.all(assetPaths.map(function (rel) {
     return fetchAsDataUrl(rel).then(function (dataUrl) {
@@ -867,13 +873,15 @@ async function collectClientPortableManifest() {
     }).catch(function () {});
   }));
 
-  var headTmp = document.head.cloneNode(true);
+  // Parsed from the source page, not cloned from the live one: the live page holds the user's own data.
+  var page = new DOMParser().parseFromString(await fetch('index.html', { cache: 'no-store' }).then(function (r) {
+    if (!r.ok) throw new Error('Could not load the app page for portable export.');
+    return r.text();
+  }), 'text/html');
+  var headTmp = page.head;
   Array.prototype.slice.call(headTmp.querySelectorAll('link[rel="stylesheet"],script[src*="@vite"]')).forEach(function (el) { el.remove(); });
-  var bodyTmp = document.body.cloneNode(true);
+  var bodyTmp = page.body;
   Array.prototype.slice.call(bodyTmp.querySelectorAll('script')).forEach(function (el) { el.remove(); });
-  var mRoot = bodyTmp.querySelector('#modal-root'); if (mRoot) mRoot.innerHTML = '';
-  var tStack = bodyTmp.querySelector('#toast-stack'); if (tStack) tStack.innerHTML = '';
-  var cGrid = bodyTmp.querySelector('#card-grid'); if (cGrid) cGrid.innerHTML = '';
 
   return {
     headMetaHtml: headTmp.innerHTML,
@@ -886,30 +894,30 @@ async function collectClientPortableManifest() {
 
 function openExport() {
   var portableMode = 'clean';
-  var html = '<p class="lede">Save a backup of your box or generate a self-contained portable file anyone can open in a browser.</p>' +
+  var html = '<p class="lede">Your box lives only in this browser. A backup is the one copy that survives clearing browser data.</p>' +
     '<div class="import-options">' +
-      '<div class="import-option"><b>JSON backup</b><p>Best for restoring your box, teams, and materials.</p><button class="text-btn" id="export-json">Download JSON backup ↘</button></div>' +
-      '<div class="import-option"><b>CSV box list</b><p>Easy to inspect or edit in a spreadsheet.</p><button class="text-btn" id="export-csv">Download CSV ↘</button></div>' +
+      '<div class="import-option"><b>Full backup</b><p>Everything: cards, progress, teams and materials. Use this to move to another browser or PC.</p><button class="btn btn-primary" id="export-json">Download backup</button></div>' +
+      '<div class="import-option"><b>Spreadsheet</b><p>One row per card, for Excel or Sheets. Does not include teams.</p><button class="btn btn-quiet" id="export-csv">Download CSV</button></div>' +
     '</div>' +
     '<div class="portable-share-panel">' +
-      '<div class="portable-share-head"><div><span class="section-kicker">SINGLE-FILE SHAREABLE APP</span><h3>Export Portable HTML App</h3></div><span id="portable-summary-meta" class="portable-summary-meta"></span></div>' +
-      '<p class="portable-share-desc">Bundles the live Senzu Ledger app, icons, and styles into one standalone <code>.html</code> file that stays synced with your latest updates.</p>' +
+      '<div class="portable-share-head"><div><h3>Give the app to a friend</h3></div><span id="portable-summary-meta" class="portable-summary-meta"></span></div>' +
+      '<p class="portable-share-desc">One <code>.html</code> file with the whole app inside. It opens in any browser, no install.</p>' +
       '<div class="portable-controls-row">' +
         '<div class="portable-mode-group" role="group" aria-label="Included personal data">' +
-          '<button type="button" class="filter-chip active" data-portable-mode="clean" aria-pressed="true">Clean App (for friends)</button>' +
-          '<button type="button" class="filter-chip" data-portable-mode="box" aria-pressed="false">Include My Box &amp; Teams</button>' +
+          '<button type="button" class="filter-chip active" data-portable-mode="clean" aria-pressed="true">Empty app</button>' +
+          '<button type="button" class="filter-chip" data-portable-mode="box" aria-pressed="false">With my box and teams</button>' +
         '</div>' +
-        '<label class="portable-catalog-check"><input type="checkbox" id="portable-bundle-catalog" checked> <span>Bundle Offline Card Catalog</span></label>' +
+        '<label class="portable-catalog-check"><input type="checkbox" id="portable-bundle-catalog" checked> <span>Include the card catalog</span></label>' +
       '</div>' +
       '<div class="portable-actions-row">' +
-        '<button type="button" class="btn btn-primary" id="export-portable-html">Download Portable App (.html)</button>' +
+        '<button type="button" class="btn btn-primary" id="export-portable-html">Download the app</button>' +
         '<button type="button" class="btn btn-quiet" id="portable-load-catalog" hidden>Load catalog first</button>' +
-        '<span class="portable-exe-hint">Windows EXE: run <code>ai_studio_code.ps1</code> on a project ZIP to build <code>Senzu-Ledger-Shareable.exe</code>.</span>' +
+        '<a class="portable-exe-hint" href="https://github.com/cortinovisleonardo-del/senzu-ledger/releases/latest" target="_blank" rel="noopener noreferrer">Windows app on GitHub</a>' +
       '</div>' +
     '</div>' +
-    '<div class="import-note">' + state.box.length + ' card' + (state.box.length === 1 ? '' : 's') + ' · ' + state.savedTeams.length + ' saved team' + (state.savedTeams.length === 1 ? '' : 's') + ' · ' + state.catalog.length + ' catalog card' + (state.catalog.length === 1 ? '' : 's') + ' loaded locally.</div>';
+    '';
 
-  showModal('Backup & Share App', 'EXPORT / PORTABLE APP', html, true);
+  showModal('Back up and share', '', html, true);
 
   function updatePortableSummary() {
     var includeCat = Boolean($('#portable-bundle-catalog') && $('#portable-bundle-catalog').checked);
@@ -966,7 +974,7 @@ function openExport() {
       toast('Portable export failed: ' + (e && e.message ? e.message : 'unknown error'), 'error');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Download Portable App (.html)';
+      btn.textContent = 'Download the app';
     }
   };
 
@@ -1020,7 +1028,7 @@ function addTeamUnit(id) {
   }
   if (activeSlot === null || activeSlot === undefined) activeSlot = state.team.findIndex(function (x) { return !x; });
   if (activeSlot < 0) {
-    toast('Your six team slots are full. Click any slot on the board to replace it.', 'error');
+    toast('All six slots are full. Pick a slot on the Team page to replace it.', 'error');
     return;
   }
   var existingIdx = state.team.indexOf(id);
@@ -1035,7 +1043,7 @@ function addTeamUnit(id) {
   state.team[activeSlot] = id;
   activeSlot = null;
   save(); renderTeam(); renderBox();
-  toast('Placed in team.', 'ok');
+  toast((cardFromState(id) || {}).name + ' added to the team.', 'ok');
 }
 
 function openShare() {
@@ -1048,7 +1056,7 @@ function openShare() {
     supportMemory: state.supportMemory || null
   };
   var url = location.href.split('?')[0] + '?team=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(payload)))));
-  showModal('Share this team', 'TEAM / EXPORT', '<p class="lede">This link contains card IDs, slot order, mode, and Support Memory. It does not include your full box or progress.</p><textarea class="team-share-text" id="share-url" readonly>' + esc(url) + '</textarea><div class="modal-actions"><button class="btn btn-quiet" data-close>Close</button><button class="btn btn-primary" id="copy-share">Copy team link</button></div>');
+  showModal('Share this team', '', '<p class="lede">The link holds this team only, not your box. '+(/^https?:$/.test(location.protocol)&&!/^(127\.|localhost)/.test(location.hostname)?'':'It opens in the copy of Senzu Ledger on this computer, so a friend needs to swap the address for their own.')+'</p><textarea class="team-share-text" id="share-url" readonly>' + esc(url) + '</textarea><div class="modal-actions"><button class="btn btn-quiet" data-close>Close</button><button class="btn btn-primary" id="copy-share">Copy team link</button></div>');
   $('#copy-share').onclick = function () {
     navigator.clipboard.writeText($('#share-url').value).then(function () {
       toast('Team link copied.', 'ok');
@@ -1069,7 +1077,7 @@ function openFriendPicker() {
 
 function saveTeam() {
   if (!state.team.some(Boolean) && !state.friend && !state.subLeader) {
-    toast('Add at least one unit before saving a team.', 'error');
+    toast('Add at least one card before saving.', 'error');
     return;
   }
   var build = {
@@ -1084,5 +1092,5 @@ function saveTeam() {
   state.savedTeams.push(build);
   save();
   if (typeof renderSavedTeams === 'function') renderSavedTeams();
-  toast('Team saved to My Teams.', 'ok');
+  toast('Team saved.', 'ok');
 }

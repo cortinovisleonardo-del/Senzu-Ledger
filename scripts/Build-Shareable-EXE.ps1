@@ -59,12 +59,11 @@ if ($nodeCmd -and (Test-Path $portableScript)) {
   $publicRoot = Join-Path $RootDir "public"
   $assetsMap = @{}
   Get-ChildItem $publicRoot -Recurse -File | Where-Object {
-    $_.Extension -match '^\.(png|svg|webp|gif|jpg|jpeg)$' -and
-    $_.FullName -notmatch '\\assets\\aistudio\\'
+    $_.Extension -match '^\.(png|svg|webp|gif|jpg|jpeg|woff2)$'
   } | ForEach-Object {
     $relPath = $_.FullName.Substring($publicRoot.Length + 1) -replace '\\', '/'
     $ext = $_.Extension.ToLowerInvariant().TrimStart('.')
-    $mime = if ($ext -eq 'svg') { 'image/svg+xml' } elseif ($ext -eq 'jpg') { 'image/jpeg' } else { "image/$ext" }
+    $mime = if ($ext -eq 'svg') { 'image/svg+xml' } elseif ($ext -eq 'jpg') { 'image/jpeg' } elseif ($ext -eq 'woff2') { 'font/woff2' } else { "image/$ext" }
     $b64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($_.FullName))
     $assetsMap[$relPath] = "data:$mime;base64,$b64"
   }

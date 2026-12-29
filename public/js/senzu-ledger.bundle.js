@@ -15,6 +15,10 @@ var $ = function (s, root) {
 var $$ = function (s, root) {
   return Array.prototype.slice.call((root || document).querySelectorAll(s));
 };
+// Icons live in the sprite at the top of index.html (Lucide, ISC licence).
+function icon(name) {
+  return '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
+}
 var blankState = function () {
   return {
   box: [], catalog: [], team: [null,null,null,null,null,null], friend: null, subLeader: null, teamMode: 'standard', supportMemory: null, teamName: 'Untitled team', savedTeams: [], resources: {}, filters: {
@@ -22,10 +26,18 @@ var blankState = function () {
   region: 'global', oracleFeedUrl: '', oracleFeedToken: '', intelSyncSource: 'auto', simAudio: true};
 };
 var state;
+var storedStateRaw = null;
+var storedStateUnreadable = false;
 try {
-  state = Object.assign(blankState(), JSON.parse(localStorage.getItem(STORAGE) || '{}'));
+  storedStateRaw = localStorage.getItem(STORAGE);
+  state = Object.assign(blankState(), JSON.parse(storedStateRaw || '{}'));
 } catch (_) {
   state = blankState();
+  // An unreadable save must survive the next save(): keep the raw text under its own key.
+  if (storedStateRaw) {
+    storedStateUnreadable = true;
+    try { localStorage.setItem(STORAGE + '-unreadable-' + Date.now(), storedStateRaw); } catch (_e) {}
+  }
 }
 var visualRefs={};
 try{
@@ -633,27 +645,82 @@ function findCompatibleBoxUnits(sourceCard, kind, value, boxList) {
   });
   return matches;
 }
+var SESSION_ONLY_KEYS = ['intelData', 'selectedEvent', 'selectedBanner', 'summonSession'];
+function teamUnitIds() {
+  var ids = {};
+  [state].concat(state.savedTeams || []).forEach(function (t) {
+    if (!t) return;
+    (t.team || t.ids || []).concat([t.friend, t.subLeader]).forEach(function (id) {
+      if (id) ids[String(id)] = true;
+    });
+  });
+  return ids;
+}
+function persistedState() {
+  var snapshot = Object.assign({}, state);
+  SESSION_ONLY_KEYS.forEach(function (k) { delete snapshot[k]; });
+  var clean = function (c) {
+    var out = {};
+    Object.keys(c).forEach(function (k) { if (k.charAt(0) !== '_') out[k] = c[k]; });
+    return out;
+  };
+  var needed = teamUnitIds();
+  snapshot.box = state.box.map(clean);
+  // The catalog is reloaded on demand; only units a team points at that are not owned must be kept.
+  snapshot.catalog = state.catalog.filter(function (c) {
+    return needed[String(c.id)] && !ownedById(c.id);
+  }).map(clean);
+  return snapshot;
+}
 function save() {
+  var savedAt = $('#save-time');
   try {
-  var snapshot=Object.assign({},state,{
-  catalog:[]});
-localStorage.setItem(STORAGE, JSON.stringify(snapshot));
-} catch (e) {
-  toast('Browser storage is full. Export a backup before continuing.', 'error');
+    localStorage.setItem(STORAGE, JSON.stringify(persistedState()));
+    if (savedAt) savedAt.textContent = 'Saved ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch (e) {
+    if (savedAt) savedAt.textContent = 'Not saved';
+    toast('This change was not saved: browser storage is full. Export a backup now.', 'error');
+  }
+  renderStats();
 }
-var now = new Date();
-$('#save-time').textContent = now.toLocaleTimeString([], {
-  hour:'2-digit',minute:'2-digit'});
-renderStats();
-}
-function toast(msg, kind) {
+// kind: 'ok' | 'amber' | 'error'. Errors stay until dismissed. action: { label, run }.
+function toast(msg, kind, action) {
+  var stack = $('#toast-stack');
+  if (!stack) return;
   var n = document.createElement('div');
-n.className = 'toast ' + (kind || '');
-n.textContent = msg;
-$('#toast-stack').appendChild(n);
-setTimeout(function () {
-  n.remove();
-}, 3200);
+  n.className = 'toast ' + (kind || '');
+  n.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  var text = document.createElement('span');
+  text.textContent = msg;
+  n.appendChild(text);
+  var button = function (label, cls, run) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = label;
+    b.onclick = function () { n.remove(); if (run) run(); };
+    n.appendChild(b);
+  };
+  if (action) button(action.label, 'toast-action', action.run);
+  if (kind === 'error') button('Dismiss', 'toast-action');
+  $$('.toast', stack).forEach(function (old) {
+    if (old.firstChild && old.firstChild.textContent === msg) old.remove();
+  });
+  stack.appendChild(n);
+  if (kind !== 'error') setTimeout(function () { n.remove(); }, action ? 8000 : 4000);
+}
+// Runs a destructive change on the ledger and offers to put things back.
+function withUndo(msg, change) {
+  var before = JSON.stringify({ box: state.box, team: state.team, friend: state.friend, subLeader: state.subLeader, supportMemory: state.supportMemory, teamName: state.teamName, teamMode: state.teamMode, savedTeams: state.savedTeams });
+  change();
+  save();
+  toast(msg, 'ok', { label: 'Undo', run: function () {
+    Object.assign(state, JSON.parse(before));
+    save();
+    renderBox();
+    renderTeam();
+    renderTraining();
+  } });
 }
 function maxLevel(c) {
   return Number(c.maxLevel || c.levelCap || (String(c.rarity).toUpperCase() === 'LR' ? 150 : 120));
@@ -858,7 +925,7 @@ return {
       categories: Array.isArray(c.categories) ? c.categories : splitList(c.categories),
       kiMeter: Array.isArray(c.kiMeter) ? c.kiMeter : [],
       stats: {
-  hp:c.maxLevelHP || c.maxHP || '', atk:c.maxLevelAttack || c.maxAttack || '', def:c.maxDefence || c.maxDefense || ''},
+  hp:c.maxLevelHP || c.maxHP || (c.stats && c.stats.hp) || '', atk:c.maxLevelAttack || c.maxAttack || (c.stats && c.stats.atk) || '', def:c.maxDefence || c.maxDefense || (c.stats && c.stats.def) || ''},
       level: num(c.level || c.currentLevel, 1), sa: num(c.sa || c.saLevel || c.superAttackLevel, 1),
       targetSA: num(c.targetSA || c.targetSa, num(c.maxSALevel || c.maxSa, String(rar).toUpperCase()==='LR' ? 20 : 10)),
       copies: num(c.copies || c.dupes || c.duplicateCount, 1), potential: num(c.potential || c.hiddenPotential, 0),
@@ -1291,16 +1358,23 @@ function computeTeamSynergyBreakdown(slotsMap) {
     return '';
   }
 
+  // Shown on a card whose picture is missing: "Super Saiyan 2 Vegeta" reads as "SV".
+  function cardMonogram(name) {
+    var words = String(name || '').replace(/\([^)]*\)/g, ' ').match(/[A-Za-z\u00c0-\u024f]+/g) || [];
+    if (!words.length) return '?';
+    return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
+  }
+
   function palette(c) {
     var t = String((c && c.type) || '').toUpperCase();
     var map = {
-      AGL: ['#4f8eff', '#1c355c'],
-      TEQ: ['#54d29b', '#183b32'],
-      INT: ['#a97eff', '#2e214d'],
-      STR: ['#ff7171', '#481d25'],
-      PHY: ['#f4bd55', '#42331a']
+      AGL: ['#3f86d8', '#123258'],
+      TEQ: ['#3aa564', '#113f25'],
+      INT: ['#8f62cf', '#34205a'],
+      STR: ['#d9483f', '#571713'],
+      PHY: ['#e0912f', '#573410']
     };
-    var pair = map[t] || ['#536da0', '#233b5b'];
+    var pair = map[t] || ['#5f7a6b', '#22382c'];
     return ' style="--art-a:' + pair[0] + ';--art-b:' + pair[1] + '"';
   }
 
@@ -1400,7 +1474,7 @@ function computeTeamSynergyBreakdown(slotsMap) {
 
   function art(c, cls) {
     var className = cls || 'card-art';
-    return '<div class="' + esc(className) + '"' + palette(c) + '>' + artImgTag(c) + '<span class="art-initial" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" opacity="0.4"><circle cx="12" cy="8" r="4"/><path d="M6 20v-2a6 6 0 0 1 12 0v2"/></svg></span></div>';
+    return '<div class="' + esc(className) + '"' + palette(c) + '>' + artImgTag(c) + '<span class="art-initial" aria-hidden="true">' + esc(cardMonogram(c && c.name)) + '</span></div>';
   }
 
   function needsWork(c) {
@@ -1416,42 +1490,77 @@ function computeTeamSynergyBreakdown(slotsMap) {
     return Math.round(((lvRatio + saRatio) / 2) * 100);
   }
 
+  var RADAR_TYPES = ['AGL', 'TEQ', 'INT', 'STR', 'PHY'];
+
+  // Every owned card is a dot: the slice is its type, the distance from the centre is what is left to train.
+  function radarSvg(cards, activeType) {
+    var C = 150, R = 136, step = (Math.PI * 2) / RADAR_TYPES.length;
+    var at = function (angle, radius) {
+      return (C + Math.sin(angle) * radius).toFixed(1) + ' ' + (C - Math.cos(angle) * radius).toFixed(1);
+    };
+    var dot = cards.length > 200 ? 2.4 : cards.length > 60 ? 3.4 : 5;
+    var out = '<svg viewBox="0 0 300 300" role="img" aria-label="Radar of ' + cards.length + ' cards. The nearer a dot is to the centre, the closer that card is to its level and Super Attack targets.">' +
+      '<circle class="radar-screen" cx="150" cy="150" r="' + R + '"/>';
+    RADAR_TYPES.forEach(function (type, i) {
+      out += '<path class="radar-sector type-' + type.toLowerCase() + (activeType === type ? ' is-on' : '') + '" data-radar-type="' + type + '" d="M' + C + ' ' + C + 'L' + at(i * step, R) + 'A' + R + ' ' + R + ' 0 0 1 ' + at((i + 1) * step, R) + 'Z"><title>' + type + '</title></path>';
+    });
+    out += '<g class="radar-grid"><circle cx="150" cy="150" r="34"/><circle cx="150" cy="150" r="68"/><circle cx="150" cy="150" r="102"/><circle cx="150" cy="150" r="136"/>';
+    RADAR_TYPES.forEach(function (_, i) { out += '<path d="M' + C + ' ' + C + 'L' + at(i * step, R) + '"/>'; });
+    out += '</g><path class="radar-sweep" d="M150 150L' + at(0, R) + 'A' + R + ' ' + R + ' 0 0 0 ' + at(-0.5, R) + 'Z"/><path class="radar-you" d="M150 142l7 13h-14z"/>';
+    RADAR_TYPES.forEach(function (type, i) {
+      var group = cards.filter(function (c) { return String(c.type).toUpperCase() === type; });
+      group.forEach(function (c, n) {
+        var pct = progress(c);
+        // Golden-ratio spread keeps neighbours apart without randomness, so dots hold still between renders.
+        var angle = i * step + step * (0.1 + 0.8 * ((n * 0.618034 + 0.31) % 1));
+        var xy = at(angle, 24 + (R - 34) * (1 - pct / 100)).split(' ');
+        out += '<circle class="radar-blip' + (needsWork(c) ? '' : ' is-ready') + (activeType && activeType !== type ? ' is-dim' : '') + '" data-card-id="' + esc(c.id) + '" cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + dot + '"><title>' + esc(c.name) + ', ' + pct + '% trained</title></circle>';
+      });
+    });
+    return out + '</svg>';
+  }
+
   function renderStats() {
     var total = state.box.length;
     var work = state.box.filter(needsWork).length;
-    var ready = Math.max(0, total - work);
-    var teamCount = state.team.filter(Boolean).length;
-    var el;
-    if ((el = $('#stat-cards'))) el.textContent = total;
-    if ((el = $('#nav-box-count'))) el.textContent = total;
-    if ((el = $('#stat-ready'))) el.textContent = ready;
-    if ((el = $('#stat-work'))) el.textContent = work;
-    if ((el = $('#stat-team'))) el.textContent = teamCount;
+    var set = function (sel, text) { var el = $(sel); if (el) el.textContent = text; };
+    set('#nav-box-count', total);
+    set('#stat-cards', total);
+    set('#stat-cards-label', total === 1 ? 'card in your box' : 'cards in your box');
+    set('#stat-ready', total - work);
+    set('#stat-work', work);
+    var activeType = (state.filters || {}).type || '';
+    RADAR_TYPES.forEach(function (type) {
+      set('#type-count-' + type.toLowerCase(), state.box.filter(function (c) { return String(c.type).toUpperCase() === type; }).length);
+    });
+    var radar = $('#box-radar');
+    if (radar) radar.innerHTML = radarSvg(state.box, activeType);
   }
+
+  var VIEW_TITLES = {
+    box: 'Box', team: 'Team', training: 'Training', events: 'Events', banners: 'Summons', news: 'News'
+  };
 
   function setView(view) {
     var validViews = ['box', 'team', 'training', 'events', 'banners', 'news'];
     var next = validViews.indexOf(view) !== -1 ? view : 'box';
+    if (next !== activeView && typeof window !== 'undefined' && window.scrollTo) window.scrollTo(0, 0);
     activeView = next;
     state.view = next;
     $$('.nav-item[data-view]').forEach(function (btn) {
       btn.classList.toggle('active', btn.dataset.view === next);
+      if (btn.setAttribute) btn.setAttribute('aria-current', btn.dataset.view === next ? 'page' : 'false');
     });
     $$('.view').forEach(function (panel) {
       panel.classList.toggle('active', panel.id === 'view-' + next);
     });
     var crumb = $('#crumb-current');
-    if (crumb) {
-      var crumbMap = {
-        box: 'CHARACTER BOX',
-        team: 'TEAM BUILDER',
-        training: 'TRAINING LAB',
-        events: 'EVENTS & CHEAT SHEETS',
-        banners: 'BANNERS & SUMMONS',
-        news: 'NEWS & SCHEDULE'
-      };
-      crumb.textContent = crumbMap[next] || 'CHARACTER BOX';
+    if (crumb) crumb.textContent = VIEW_TITLES[next];
+    if (typeof document !== 'undefined') {
+      document.title = VIEW_TITLES[next] + ' · Senzu Ledger';
+      document.documentElement.dataset.view = next;
     }
+    if (typeof location !== 'undefined' && location.hash !== '#' + next) location.hash = next;
     if (next === 'team') renderTeam();
     else if (next === 'training') renderTraining();
     else if (next === 'events' && typeof renderEventsView === 'function') renderEventsView();
@@ -1536,14 +1645,16 @@ function computeTeamSynergyBreakdown(slotsMap) {
     if (countEl) countEl.textContent = filtered.length + ' card' + (filtered.length === 1 ? '' : 's');
     if (subEl) {
       subEl.textContent = state.box.length !== filtered.length
-        ? '· filtered from ' + state.box.length + ' in box'
-        : '· click any card to inspect kit & awakening';
+        ? 'of ' + state.box.length
+        : '';
     }
 
     var layout = (state.layout === 'list' || state.layout === 'compact') ? state.layout : 'grid';
     grid.classList.toggle('list-layout', layout === 'list');
     grid.classList.toggle('compact-layout', layout === 'compact');
 
+    var view = $('#view-box');
+    if (view) view.classList.toggle('is-empty', !state.box.length);
     if (!state.box.length) {
       grid.innerHTML = '';
       empty.classList.add('show');
@@ -1552,7 +1663,7 @@ function computeTeamSynergyBreakdown(slotsMap) {
 
     empty.classList.remove('show');
     if (!filtered.length) {
-      grid.innerHTML = '<div class="synergy-empty" style="grid-column:1/-1">No cards in your box match the current search or filters.</div>';
+      grid.innerHTML = '<div class="synergy-empty"><b>No cards match.</b><p>Try another name, or reset the filters.</p></div>';
       return;
     }
 
@@ -1562,50 +1673,35 @@ function computeTeamSynergyBreakdown(slotsMap) {
       var ready = !needsWork(c);
       var rUp = String(c.rarity || 'UR').toUpperCase();
       var tUp = String(c.type || 'UNIT').toUpperCase();
-      var cLow = String(c.unitClass || 'Super').toLowerCase();
       var ezaBadge = c.hasEza ? '<span class="card-eza">' + esc(c.ezaStage === 'SEZA' ? 'SEZA' : 'EZA') + '</span>' : '';
       var altBadge = (c.altArt && c.altArt.id)
-        ? '<span class="card-alt-badge' + (c.useAltArt ? ' is-on' : '') + '" title="' + (c.useAltArt ? 'Alternate Art active' : 'Alternate Art available') + '">ALT</span>'
+        ? '<span class="card-alt-badge' + (c.useAltArt ? ' is-on' : '') + '" title="' + (c.useAltArt ? 'Alternate art on' : 'Has alternate art') + '">Alt</span>'
         : '';
       var img = artImgTag(c);
-      var statusIcons = (layout === 'grid' && typeof getCardStatusIcons === 'function') ? getCardStatusIcons(c).slice(0, 4) : [];
-      var statusStrip = statusIcons.length
-        ? '<span class="card-art-status-bar">' + statusIcons.map(function (st) {
-            return '<img src="' + esc(st.icon) + '" alt="' + esc(st.label) + '" title="' + esc(st.label) + '" loading="lazy">';
-          }).join('') + '</span>'
-        : '';
-      var potPct = Number(c.potential || 0);
-      var listMeta = layout === 'list'
-        ? '<span><b>' + esc(rUp) + ' ' + esc(tUp) + '</b></span>' +
-          (c.hasEza ? '<span><b>' + esc(c.ezaStage === 'SEZA' ? 'SEZA' : 'EZA') + '</b></span>' : '') +
-          ((c.altArt && c.altArt.id) ? '<span class="list-alt-tag' + (c.useAltArt ? ' is-on' : '') + '">ALT</span>' : '') +
-          '<span>LV <b>' + esc(c.level) + '/' + maxLevel(c) + '</b></span>' +
-          '<span>SA <b>' + esc(c.sa) + '/' + target + '</b></span>' +
-          '<span>HiPo <b>' + potPct + '%</b></span>'
-        : '<span>LV <b>' + esc(c.level) + '/' + maxLevel(c) + '</b></span><span>SA <b>' + esc(c.sa) + '/' + target + '</b></span>' + (potPct ? '<span class="card-hipo">' + potPct + '%</span>' : '');
-      return '<button type="button" class="character-card" data-card-id="' + esc(c.id) + '" data-rarity="' + esc(rUp) + '" data-type="' + esc(tUp) + '" data-class="' + esc(cLow) + '" data-ready="' + (ready ? 'true' : 'false') + '">' +
+      var levels = '<span>Lv <b>' + esc(c.level) + '</b>/' + maxLevel(c) + '</span><span>SA <b>' + esc(c.sa) + '</b>/' + target + '</span>';
+      var hipo = '<span class="card-hipo">Potential <b>' + Number(c.potential || 0) + '%</b></span>';
+      return '<button type="button" class="character-card type-' + esc(tUp.toLowerCase()) + '" data-card-id="' + esc(c.id) + '" data-rarity="' + esc(rUp) + '" data-ready="' + (ready ? 'true' : 'false') + '">' +
         '<div class="card-art"' + palette(c) + '>' +
-          '<span class="card-type type-' + esc(tUp.toLowerCase()) + '">' + esc(c.type || 'UNIT') + '</span>' +
-          '<span class="card-rarity rarity-' + esc(rUp.toLowerCase()) + '">' + esc(c.rarity || 'UR') + '</span>' +
+          img +
+          '<span class="art-initial" aria-hidden="true">' + esc(cardMonogram(c.name)) + '</span>' +
+          '<span class="card-rarity rarity-' + esc(rUp.toLowerCase()) + '">' + esc(rUp) + '</span>' +
           ezaBadge +
           altBadge +
-          statusStrip +
-          img +
-          '<span class="art-initial" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" opacity="0.35"><circle cx="12" cy="8" r="4"/><path d="M6 20v-2a6 6 0 0 1 12 0v2"/></svg></span>' +
+          (ready ? '<span class="card-ready">Ready</span>' : '') +
         '</div>' +
         '<div class="card-body">' +
-          '<div class="card-title" title="' + esc(c.title || 'Character card') + '">' + esc(c.title || 'Character card') + '</div>' +
-          '<div class="card-name" title="' + esc(c.name) + '">' + esc(c.name) + '</div>' +
-          '<div class="card-meta tabular">' + listMeta + '</div>' +
-          '<div class="progress-mini' + (pct >= 100 ? ' is-max' : '') + '"><i style="width:' + pct + '%"></i></div>' +
+          '<div class="card-type-line"><b>' + esc(tUp) + '</b> ' + esc(c.unitClass || '') + '</div>' +
+          '<div class="card-name">' + esc(c.name) + '</div>' +
+          '<div class="card-title">' + esc(c.title || '') + '</div>' +
+          '<div class="card-meta tabular">' + levels + (layout === 'list' ? hipo : '') + '</div>' +
+          '<div class="progress-mini' + (ready ? ' is-max' : '') + '"><i style="width:' + pct + '%"></i></div>' +
         '</div>' +
       '</button>';
-    }).join('') + '<button type="button" class="card-card-add" id="grid-add"><div><b>+</b><span>Summon / Add unit</span></div></button>';
+    }).join('') + '<button type="button" class="card-card-add" id="grid-add">' + icon('plus') + '<span>Add a card</span></button>';
   }
 
 // --- public/js/03-team-and-synergy.js ---
 var detailTab = 'overview';
-var modalFlipTimer = null;
 var activeBridgePairKey = null;
 var swapSourceSlot = null;
 
@@ -1621,41 +1717,34 @@ function removeCompatPopover() {
   if (pop) pop.remove();
 }
 
-function showModal(title, kicker, bodyHtml, wide) {
+function showModal(title, sub, bodyHtml, wide) {
   var root = $('#modal-root');
   if (!root) return;
-  if (modalFlipTimer) { clearTimeout(modalFlipTimer); modalFlipTimer = null; }
   removeCompatPopover();
-  root.innerHTML = '<div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title-heading">' +
-    '<div class="modal-flip-stage">' +
-      '<div class="modal' + (wide ? ' wide' : '') + '">' +
-        '<div class="modal-head">' +
-          '<div><span class="section-kicker">' + esc(kicker || '') + '</span><h2 id="modal-title-heading">' + esc(title || '') + '</h2></div>' +
-          '<button type="button" class="modal-close" data-close aria-label="Close">×</button>' +
-        '</div>' +
-        '<div class="modal-content">' + (bodyHtml || '') + '</div>' +
+  root.innerHTML = '<div class="modal-backdrop">' +
+    '<div class="modal' + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="modal-title-heading">' +
+      '<div class="modal-head">' +
+        '<div><h2 id="modal-title-heading">' + esc(title || '') + '</h2>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div>' +
+        '<button type="button" class="icon-btn modal-close" data-close aria-label="Close">' + icon('x') + '</button>' +
       '</div>' +
+      '<div class="modal-content">' + (bodyHtml || '') + '</div>' +
     '</div>' +
   '</div>';
 
   var backdrop = $('.modal-backdrop', root);
-  if (backdrop) {
-    backdrop.addEventListener('click', function (e) {
-      if (e.target === backdrop) closeModal();
-    });
-  }
+  backdrop.addEventListener('mousedown', function (e) {
+    if (e.target === backdrop) closeModal();
+  });
   $$('[data-close]', root).forEach(function (btn) {
     btn.onclick = closeModal;
   });
 }
 
 function closeModal() {
-  if (modalFlipTimer) { clearTimeout(modalFlipTimer); modalFlipTimer = null; }
   removeCompatPopover();
   if (typeof stopLiveScan === 'function') stopLiveScan(false);
   if (typeof stopFYIScan === 'function') stopFYIScan();
-  var tv = document.getElementById('tv-preview-overlay');
-  if (tv) tv.remove();
+  closeTvPreview();
   var root = $('#modal-root');
   if (root) root.innerHTML = '';
 }
@@ -1670,6 +1759,10 @@ function fieldInput(label, key, val, type, min, max) {
 
 function fieldSelect(label, key, val, options) {
   var cur = String(val == null ? '' : val);
+  // An imported value outside the list must stay selected, or saving the form would overwrite it.
+  if (cur && !(options || []).some(function (opt) { return String(opt[0]) === cur; })) {
+    options = [[cur, key === 'potential' ? cur + '%' : cur]].concat(options || []);
+  }
   return '<label class="edit-field"><span>' + esc(label) + '</span>' +
     '<select data-edit="' + esc(key) + '">' +
     (options || []).map(function (opt) {
@@ -1719,7 +1812,7 @@ function saveDetail(root) {
   renderTeam();
   if (activeView === 'training' && typeof renderTraining === 'function') renderTraining();
   renderDetails();
-  toast('Card progress saved.', 'ok');
+  toast(c.name + ' saved.', 'ok');
 }
 
 var TV_CLIP_STORAGE = 'senzu-tv-clips-v1';
@@ -1792,10 +1885,13 @@ function resolveCardAnimationUrl(c, animType, matched) {
   return { url: '', isCustom: false };
 }
 
+// Set while the animation preview is open; stops its timer and hands focus back.
+var closeTvPreview = function () {};
+
 function openTvPreview(c, animType, animLabel) {
   if (!c) return;
-  var existing = document.getElementById('tv-preview-overlay');
-  if (existing) existing.remove();
+  closeTvPreview();
+  var opener = document.activeElement;
 
   var labelLower = String(animLabel || animType || '').toLowerCase();
   var anims = Array.isArray(c.animations) ? c.animations : [];
@@ -1819,7 +1915,7 @@ function openTvPreview(c, animType, animLabel) {
     finish: c.finishSkill || '',
     domain: c.domainSkill || '',
     revival: c.revivalSkill || '',
-    ko: 'Triggers exclusive victory cinematic frame when landing the finishing blow.'
+    ko: 'Plays a special victory screen when this card lands the finishing blow.'
   };
   var excerpt = excerptMap[animType] || '';
   var aid = typeof cardAssetId === 'function' ? cardAssetId(c.id) : String(c.id || '');
@@ -1844,15 +1940,6 @@ function openTvPreview(c, animType, animLabel) {
   var stageTotalSeconds = 11;
   var stageSpeed = 1;
   var stageTimerInterval = null;
-
-  var getSkillHeaderTitle = function () {
-    if (animType === 'intro') return 'PASSIVE SKILL ANIMATION';
-    if (animType === 'ultra') return 'ULTRA SUPER ATTACK ANIMATION';
-    if (animType === 'super' || animType === 'unit') return 'SUPER ATTACK ANIMATION';
-    if (animType === 'active') return 'ACTIVE SKILL ANIMATION';
-    if (animType === 'standby' || animType === 'finish') return 'STANDBY SKILL ANIMATION';
-    return String(animLabel || 'DOKKAN BATTLE ANIMATION').toUpperCase();
-  };
 
   var buildScreenMarkup = function () {
     resolvedAnim = resolveCardAnimationUrl(c, animType, matched);
@@ -1894,24 +1981,14 @@ function openTvPreview(c, animType, animLabel) {
         (charImg ? '<img id="tv-anim-artwork" class="tv-stage-art" src="' + esc(charImg) + '"' + (c.imageURL ? ' data-fallback-url="' + esc(c.imageURL) + '"' : '') + ' alt="' + esc(c.name) + '" referrerpolicy="no-referrer" onerror="window.senzuDossierFallback&&window.senzuDossierFallback(this,\'' + esc(aid) + '\')">' : '') +
         (cutinImg ? '<img id="tv-anim-cutin" class="tv-stage-cutin" src="' + esc(cutinImg) + '" alt="" referrerpolicy="no-referrer" onerror="this.remove()">' : '') +
         '<div class="tv-stage-flash"></div>' +
-        '<div class="tv-watermark">SENZU · DOKKAN STAGE</div>' +
-        '<div class="tv-stage-header-title">' + esc(getSkillHeaderTitle()) + '</div>' +
         '<div class="tv-stage-scrim">' +
-          '<div class="tv-stage-toprow">' +
-            '<span class="tv-stage-badge" id="tv-stage-badge">● DOKKAN IN-GAME ANIMATION</span>' +
-            '<div class="tv-quick-links">' +
-              '<a class="tv-chip-link" href="' + esc(ytSearchLink) + '" target="_blank" rel="noopener noreferrer" title="Watch gameplay video on YouTube">▶ YouTube ↗</a>' +
-              (fyiLink ? '<a class="tv-chip-link tv-chip-fyi" href="' + esc(fyiLink) + '" target="_blank" rel="noopener noreferrer" title="View interactive player on DOKKAN.FYI">🌐 FYI ↗</a>' : '') +
-            '</div>' +
-          '</div>' +
-          '<b>' + esc(c.name) + ' — ' + esc(animLabel) + '</b>' +
-          '<span>' + esc(excerpt || 'High-fidelity cinematic battle animations synthesized directly from game assets.') + '</span>' +
+          '<span>' + esc(excerpt || 'Card art set in motion. For the in-game footage, open YouTube below or paste a clip.') + '</span>' +
           '<div class="tv-player-control-bar" id="tv-player-control-bar">' +
             '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-speed" title="Toggle playback speed">' + stageSpeed + 'x</button>' +
-            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-prev" title="Step back">|◄</button>' +
-            '<button type="button" class="tv-ctrl-playpause" id="tv-ctrl-playpause" title="' + (stagePlaying ? 'Pause' : 'Play') + '">' + (stagePlaying ? '⏸' : '▶') + '</button>' +
-            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-next" title="Step forward">►|</button>' +
-            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-replay" title="Replay animation">↺</button>' +
+            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-prev" aria-label="Back 3 seconds">' + icon('skip-back') + '</button>' +
+            '<button type="button" class="tv-ctrl-playpause" id="tv-ctrl-playpause" aria-label="' + (stagePlaying ? 'Pause' : 'Play') + '">' + icon(stagePlaying ? 'pause' : 'play') + '</button>' +
+            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-next" aria-label="Forward 3 seconds">' + icon('skip-forward') + '</button>' +
+            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-replay" aria-label="Replay">' + icon('rotate-ccw') + '</button>' +
             '<div class="tv-time-track" id="tv-time-track" title="Animation timeline">' +
               '<div class="tv-time-bar" id="tv-time-bar" style="width:' + progressPct + '%;"></div>' +
             '</div>' +
@@ -1932,30 +2009,27 @@ function openTvPreview(c, animType, animLabel) {
   overlay.setAttribute('aria-label', animLabel + ' preview');
   overlay.innerHTML = '<div class="tv-bezel-frame">' +
     '<div class="tv-top-status-bar">' +
-      '<span class="tv-status-led"><span></span> CH-01 · ' + esc(getSkillHeaderTitle()) + '</span>' +
-      '<div class="tv-view-modes">' +
-        (screenState.hasVideo ? '<button type="button" class="tv-mode-btn ' + (currentMode === 'video' ? 'active' : '') + '" id="tv-mode-video">▶ Video</button>' : '') +
-        '<button type="button" class="tv-mode-btn ' + (currentMode === 'stage' ? 'active' : '') + '" id="tv-mode-stage">📺 Stage</button>' +
+      '<div class="tv-title"><b>' + esc(animLabel) + '</b><span>' + esc(c.name) + '</span></div>' +
+      '<div class="tv-view-modes segmented">' +
+        (screenState.hasVideo ? '<button type="button" class="tv-mode-btn ' + (currentMode === 'video' ? 'active' : '') + '" id="tv-mode-video">Video</button>' : '') +
+        '<button type="button" class="tv-mode-btn ' + (currentMode === 'stage' ? 'active' : '') + '" id="tv-mode-stage">Card art</button>' +
       '</div>' +
+      '<button type="button" class="icon-btn tv-btn-close" id="tv-close-btn" aria-label="Close preview">' + icon('x') + '</button>' +
     '</div>' +
-      '<div class="tv-crt-scanlines"></div>' +
-      '<div class="tv-crt-glare"></div>' +
+    '<div class="tv-screen">' +
       '<div class="tv-screen-content" id="tv-screen-content">' + screenState.html + '</div>' +
     '</div>' +
-    '<div class="tv-clip-drawer" id="tv-clip-drawer" style="display:none;">' +
+    '<div class="tv-clip-drawer" id="tv-clip-drawer" hidden>' +
       '<form class="tv-clip-bar" id="tv-clip-form">' +
-        '<input type="url" id="tv-clip-input" class="tv-clip-input" value="' + esc(screenState.customValue) + '" placeholder="Paste YouTube or direct .mp4/.webm clip URL...">' +
-        '<button type="submit" class="btn btn-primary tv-clip-apply">Play in TV</button>' +
-        '<button type="button" class="btn tv-clip-clear" id="tv-clip-clear"' + (screenState.hasCustom ? '' : ' hidden') + '>Reset</button>' +
+        '<input type="url" id="tv-clip-input" class="tv-clip-input" value="' + esc(screenState.customValue) + '" placeholder="YouTube link or direct .mp4 / .webm address" aria-label="Clip address">' +
+        '<button type="submit" class="btn btn-primary tv-clip-apply">Use clip</button>' +
+        '<button type="button" class="btn btn-quiet tv-clip-clear" id="tv-clip-clear"' + (screenState.hasCustom ? '' : ' hidden') + '>Remove clip</button>' +
       '</form>' +
     '</div>' +
     '<div class="tv-monitor-bottom">' +
-      '<div class="tv-dock-left">' +
-        '<a class="btn btn-tv-yt" href="' + esc(ytSearchLink) + '" target="_blank" rel="noopener noreferrer" title="Watch full animation showcase on YouTube">▶ YouTube ↗</a>' +
-        (fyiLink ? '<a class="btn btn-tv-fyi" href="' + esc(fyiLink) + '" target="_blank" rel="noopener noreferrer" title="Open character animations on DOKKAN.FYI">🌐 FYI ↗</a>' : '') +
-        '<button type="button" class="btn btn-tv-toggle-clip" id="tv-toggle-clip-btn" title="Paste or edit custom video clip">' + (screenState.hasCustom ? '★ Custom clip active' : '＋ Set clip URL') + '</button>' +
-      '</div>' +
-      '<button type="button" class="tv-btn-close" id="tv-close-btn">CLOSE TV</button>' +
+      '<a class="btn btn-quiet" href="' + esc(ytSearchLink) + '" target="_blank" rel="noopener noreferrer">YouTube ' + icon('external-link') + '</a>' +
+      (fyiLink ? '<a class="btn btn-quiet" href="' + esc(fyiLink) + '" target="_blank" rel="noopener noreferrer">DOKKAN.FYI ' + icon('external-link') + '</a>' : '') +
+      '<button type="button" class="btn btn-quiet" id="tv-toggle-clip-btn">' + (screenState.hasCustom ? 'Change clip' : 'Use your own clip') + '</button>' +
     '</div>' +
   '</div>';
 
@@ -1984,15 +2058,22 @@ function openTvPreview(c, animType, animLabel) {
     }, 1000);
   };
 
+  var modalLayer = $('#modal-root');
+  if (modalLayer) modalLayer.inert = true;
   var closeTv = function () {
     stopTimer();
     overlay.remove();
+    if (modalLayer) modalLayer.inert = false;
+    closeTvPreview = function () {};
+    if (opener && opener.isConnected) opener.focus();
   };
+  closeTvPreview = closeTv;
   overlay.addEventListener('click', function (e) {
     if (e.target === overlay) closeTv();
   });
   var closeBtn = document.getElementById('tv-close-btn');
-  if (closeBtn) closeBtn.onclick = closeTv;
+  closeBtn.onclick = closeTv;
+  closeBtn.focus();
 
   var bindStageControls = function () {
     var stage = document.getElementById('tv-anim-stage');
@@ -2007,8 +2088,8 @@ function openTvPreview(c, animType, animLabel) {
         stagePlaying = !stagePlaying;
         stage.classList.toggle('is-playing', stagePlaying);
         stage.classList.toggle('is-paused', !stagePlaying);
-        playpause.textContent = stagePlaying ? '⏸' : '▶';
-        playpause.title = stagePlaying ? 'Pause' : 'Play';
+        playpause.innerHTML = icon(stagePlaying ? 'pause' : 'play');
+        playpause.setAttribute('aria-label', stagePlaying ? 'Pause' : 'Play');
         if (stagePlaying) startTimer();
         else stopTimer();
       };
@@ -2023,8 +2104,8 @@ function openTvPreview(c, animType, animLabel) {
         stage.classList.add('is-playing');
         stage.classList.remove('is-paused');
         if (playpause) {
-          playpause.textContent = '⏸';
-          playpause.title = 'Pause';
+          playpause.innerHTML = icon('pause');
+          playpause.setAttribute('aria-label', 'Pause');
         }
         var barEl = document.getElementById('tv-time-bar');
         var timeEl = document.getElementById('tv-time-label');
@@ -2076,14 +2157,12 @@ function openTvPreview(c, animType, animLabel) {
     var clipToggle = document.getElementById('tv-toggle-clip-btn');
     var vidBtn = document.getElementById('tv-mode-video');
     var stgBtn = document.getElementById('tv-mode-stage');
-    var fyiBtn = document.getElementById('tv-mode-fyi');
 
     if (scr) scr.innerHTML = next.html;
     if (clr) clr.hidden = !next.hasCustom;
-    if (clipToggle) clipToggle.textContent = next.hasCustom ? '★ Custom clip active' : '＋ Set clip URL';
+    if (clipToggle) clipToggle.textContent = next.hasCustom ? 'Change clip' : 'Use your own clip';
     if (vidBtn) vidBtn.classList.toggle('active', currentMode === 'video');
     if (stgBtn) stgBtn.classList.toggle('active', currentMode === 'stage');
-    if (fyiBtn) fyiBtn.classList.toggle('active', currentMode === 'fyi');
 
     if (currentMode === 'stage') bindStageControls();
     else stopTimer();
@@ -2091,7 +2170,6 @@ function openTvPreview(c, animType, animLabel) {
 
   var modeVideoBtn = document.getElementById('tv-mode-video');
   var modeStageBtn = document.getElementById('tv-mode-stage');
-  var modeFyiBtn = document.getElementById('tv-mode-fyi');
   if (modeVideoBtn) {
     modeVideoBtn.onclick = function () {
       currentMode = 'video';
@@ -2104,19 +2182,13 @@ function openTvPreview(c, animType, animLabel) {
       refreshScreen();
     };
   }
-  if (modeFyiBtn) {
-    modeFyiBtn.onclick = function () {
-      currentMode = 'fyi';
-      refreshScreen();
-    };
-  }
 
   var toggleClipBtn = document.getElementById('tv-toggle-clip-btn');
   var clipDrawer = document.getElementById('tv-clip-drawer');
   if (toggleClipBtn && clipDrawer) {
     toggleClipBtn.onclick = function () {
-      var isOpen = clipDrawer.style.display !== 'none';
-      clipDrawer.style.display = isOpen ? 'none' : 'block';
+      clipDrawer.hidden = !clipDrawer.hidden;
+      if (!clipDrawer.hidden && clipInput) clipInput.focus();
     };
   }
 
@@ -2138,7 +2210,7 @@ function openTvPreview(c, animType, animLabel) {
       saveTvClip(c.id, animType, val);
       currentMode = 'video';
       refreshScreen();
-      toast('Custom animation clip applied.', 'ok');
+      toast('Clip saved for this animation.', 'ok');
     };
   }
   if (clearBtn) {
@@ -2147,7 +2219,7 @@ function openTvPreview(c, animType, animLabel) {
       if (clipInput) clipInput.value = '';
       currentMode = 'stage';
       refreshScreen();
-      toast('Custom clip reset to default.', 'ok');
+      toast('Clip removed.', 'ok');
     };
   }
 
@@ -2320,7 +2392,7 @@ function formatKitHtml(raw, isPassive) {
   var legendHtml = '';
   if (isPassive && (hasOnce || hasForever || hasBoost || hasDebuff)) {
     legendHtml = '<div class="kit-pill-legend">' +
-      '<span class="legend-title">BATTLE BADGES:</span>' +
+      '<span class="legend-title">Key</span>' +
       (hasOnce ? '<span class="legend-chip" title="Activates only once per battle"><img src="' + esc(assetSrc('assets/dokkan-icons/badge-once.png')) + '" alt="! 1"> <b>Once only</b></span>' : '') +
       (hasForever ? '<span class="legend-chip" title="Active for the rest of battle with no turn limit"><img src="' + esc(assetSrc('assets/dokkan-icons/badge-forever.png')) + '" alt="clock ∞"> <b>Permanent</b></span>' : '') +
       (hasBoost ? '<span class="legend-chip" title="Stat boost"><img src="' + esc(assetSrc('assets/dokkan-icons/arrow-up-green.png')) + '" alt="↑"> <b>Boost</b></span>' : '') +
@@ -2387,44 +2459,10 @@ async function fetchStageKitForCard(c, stage) {
 function flipToDetailTab(nextTab) {
   if (!nextTab || nextTab === detailTab) return;
   removeCompatPopover();
-  var modal = $('.modal');
-  var reduceMotion = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var order = ['overview', 'kit', 'progress', 'categories'];
-  var oldIdx = order.indexOf(detailTab);
-  var newIdx = order.indexOf(nextTab);
-  var isReverse = newIdx >= 0 && oldIdx >= 0 && newIdx < oldIdx;
-
-  if (!modal || reduceMotion) {
-    detailTab = nextTab;
-    renderDetails();
-    return;
-  }
-
-  if (modalFlipTimer) { clearTimeout(modalFlipTimer); modalFlipTimer = null; }
-  modal.classList.remove('is-flipping-in', 'is-flipping-out', 'flip-reverse');
-  void modal.offsetWidth;
-  if (isReverse) modal.classList.add('flip-reverse');
-  modal.classList.add('is-flipping-out');
-
-  modalFlipTimer = setTimeout(function () {
-    detailTab = nextTab;
-    renderDetails();
-    var m = $('.modal');
-    if (m) {
-      m.scrollTop = 0;
-      m.classList.remove('is-flipping-out');
-      if (isReverse) m.classList.add('flip-reverse');
-      else m.classList.remove('flip-reverse');
-      m.classList.add('is-flipping-in');
-      modalFlipTimer = setTimeout(function () {
-        var m2 = $('.modal');
-        if (m2) m2.classList.remove('is-flipping-in', 'flip-reverse');
-        modalFlipTimer = null;
-      }, 210);
-    } else {
-      modalFlipTimer = null;
-    }
-  }, 150);
+  detailTab = nextTab;
+  renderDetails();
+  var tab = $('[data-detail-tab="' + nextTab + '"]');
+  if (tab) tab.focus();
 }
 
 function openDetails(id) {
@@ -2442,7 +2480,7 @@ function openDetails(id) {
       ? 'SEZA'
       : ((c.ezaStage === 'EZA' || c.hasEza) ? 'EZA' : 'base');
   }
-  showModal(c.name, 'CHARACTER DOSSIER / ' + esc(c.rarity || 'UR') + ' ' + esc(c.type || ''), '<div id="detail-content" class="polished-modal-wrap"></div>', true);
+  showModal(c.name, c.title || '', '<div id="detail-content" class="polished-modal-wrap"></div>', true);
   renderDetails();
   if (/^\d{5,8}$/.test(String(c.id || '')) && (!Array.isArray(c.awakeningPath) || !c.awakeningPath.length) && !c._mdFetched) {
     c._mdFetched = true;
@@ -2460,7 +2498,7 @@ function renderStageAndTierBar(awakeningStages, selectedIdx, ezaTiers, activeTie
   var tierButtonsHtml = '';
   if (ezaTiers.length > 1) {
     tierButtonsHtml = '<div class="tier-switch-block">' +
-      '<span class="strip-kicker">KIT TIER</span>' +
+      '<span class="strip-kicker">Awakening</span>' +
       '<div class="strip-pill-group eza-tier-group">' +
         ezaTiers.map(function (t) {
           var isSel = t.key === activeTier;
@@ -2471,23 +2509,23 @@ function renderStageAndTierBar(awakeningStages, selectedIdx, ezaTiers, activeTie
     '</div>';
   } else {
     tierButtonsHtml = '<div class="tier-switch-block">' +
-      '<span class="strip-kicker">KIT TIER</span>' +
-      '<span class="tier-base-only">Base only</span>' +
+      '<span class="strip-kicker">Awakening</span>' +
+      '<span class="tier-base-only">No EZA</span>' +
     '</div>';
   }
 
   var altArtHtml = (cardObj && cardObj.altArt && cardObj.altArt.id)
     ? '<div class="alt-art-switch-block">' +
-        '<span class="strip-kicker">ALTERNATE ART</span>' +
+        '<span class="strip-kicker">Alternate art</span>' +
         '<button type="button" class="alt-art-toggle-btn' + (cardObj.useAltArt ? ' active' : '') + '" data-toggle-alt-art aria-pressed="' + (cardObj.useAltArt ? 'true' : 'false') + '" title="Toggle between Standard and Alternate Card Art (ID ' + esc(cardObj.altArt.id) + ')">' +
-          (cardObj.useAltArt ? '★ Alt Art: ON' : 'Alt Art: OFF') +
+          (cardObj.useAltArt ? 'On' : 'Off') +
         '</button>' +
       '</div>'
     : '';
 
   return '<div class="card-awakening-strip' + (isCompact ? ' is-kit-toolbar' : '') + '">' +
     '<div class="stage-switch-block">' +
-      '<span class="strip-kicker">RARITY STAGE</span>' +
+      '<span class="strip-kicker">Stage</span>' +
       '<div class="strip-pill-group">' + stageButtonsHtml + '</div>' +
     '</div>' +
     tierButtonsHtml +
@@ -2509,11 +2547,11 @@ function renderCompatPopover(c, anchorBtn, kind, value) {
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', 'Compatible box units');
 
-  var kindLabel = kind === 'link' ? 'LINK PARTNER' : 'CATEGORY ALLY';
+  var kindLabel = kind === 'link' ? 'Link partners' : 'Same category';
   var bodyHtml = matches.length
     ? '<div class="compat-unit-list">' + matches.slice(0, 12).map(function (m) {
         var u = m.unit;
-        var ratio = m.sharedCount + '/' + m.totalSourceLinks + ' Links';
+        var ratio = m.sharedCount + '/' + m.totalSourceLinks + ' links';
         var linkNames = m.sharedLinks.slice(0, 3).join(', ') + (m.sharedLinks.length > 3 ? ' +' + (m.sharedLinks.length - 3) : '');
         return '<button type="button" class="compat-unit-row" data-jump-card="' + esc(u.id) + '">' +
           art(u, 'picker-thumb') +
@@ -2576,6 +2614,7 @@ function renderDetails(opts) {
   var c = cardFromState(currentDetails);
   if (!c) return;
   detailTab = detailTab || 'overview';
+  var owned = Boolean(ownedById(c.id));
   var content = $('#detail-content');
   if (!content) return;
   var modalEl = $('.modal');
@@ -2694,8 +2733,7 @@ function renderDetails(opts) {
 
   var tvBtn = function (type, label) {
     return '<button type="button" class="tv-preview-btn" data-tv-type="' + esc(type) + '" data-tv-label="' + esc(label) + '" title="Preview ' + esc(label) + ' animation">' +
-      '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12zm-11-2l6-4-6-4v8z"/></svg>' +
-      '<span>PREVIEW</span>' +
+      icon('play') + '<span>Play</span>' +
     '</button>';
   };
 
@@ -2704,55 +2742,55 @@ function renderDetails(opts) {
     if (stageKit._failed) {
       kitBlocks.push(
         '<div class="kit-block kit-stage-notice">' +
-          '<h3>' + esc(activeStage.rarity || 'STAGE') + ' KIT UNAVAILABLE</h3>' +
-          '<p>Could not load the individual ' + esc(activeStage.rarity || '') + ' Markdown record (ID ' + esc(stageKit._stageId) + ') from DOKKAN.FYI right now.</p>' +
-          '<div style="margin-top:10px"><button type="button" class="btn btn-quiet" data-retry-stage="' + esc(stageKit._stageId) + '">↻ Retry fetch</button></div>' +
+          '<h3>The ' + esc(activeStage.rarity || '') + ' kit did not load</h3>' +
+          '<p>DOKKAN.FYI did not answer for card ' + esc(stageKit._stageId) + '.</p>' +
+          '<div style="margin-top:10px"><button type="button" class="btn btn-quiet" data-retry-stage="' + esc(stageKit._stageId) + '">Try again</button></div>' +
         '</div>'
       );
     } else {
       kitBlocks.push(
         '<div class="kit-block kit-stage-notice is-loading">' +
-          '<h3>LOADING ' + esc(activeStage.rarity || 'STAGE') + ' KIT</h3>' +
-          '<p>Fetching unique Leader Skill, Super Attack, and Passive for ' + esc(activeStage.rarity || 'stage') + ' (ID ' + esc(stageKit._stageId) + ') from DOKKAN.FYI…</p>' +
+          '<h3>Loading the ' + esc(activeStage.rarity || '') + ' kit…</h3>' +
+          '<p>Asking DOKKAN.FYI for card ' + esc(stageKit._stageId) + '.</p>' +
         '</div>'
       );
     }
   } else {
     if (stageKit.leaderSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>LEADER SKILL' + (activeTier !== 'base' ? ' <span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.leaderSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Leader skill' + (activeTier !== 'base' ? ' <span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.leaderSkill) + '</div></div>');
     }
     if (stageKit.superAttack) {
-      kitBlocks.push('<div class="kit-block"><h3>SUPER ATTACK ' + tvBtn('super', 'Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.superAttack) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Super Attack ' + tvBtn('super', 'Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.superAttack) + '</div></div>');
     }
     if (stageKit.ultraSuperAttack) {
-      kitBlocks.push('<div class="kit-block"><h3>ULTRA SUPER ATTACK ' + tvBtn('ultra', 'Ultra Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.ultraSuperAttack) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Ultra Super Attack ' + tvBtn('ultra', 'Ultra Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.ultraSuperAttack) + '</div></div>');
     }
     if (stageKit.unitSuperAttack) {
-      kitBlocks.push('<div class="kit-block"><h3>UNIT SUPER ATTACK ' + tvBtn('unit', 'Unit Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.unitSuperAttack) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Unit Super Attack ' + tvBtn('unit', 'Unit Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.unitSuperAttack) + '</div></div>');
     }
     if (stageKit.passive) {
-      kitBlocks.push('<div class="kit-block"><h3>PASSIVE SKILL' + (activeTier !== 'base' ? ' <span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.passive, true) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Passive skill' + (activeTier !== 'base' ? ' <span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.passive, true) + '</div></div>');
     }
     if (stageKit.introSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>ENTRANCE ANIMATION ' + tvBtn('intro', 'Entrance Animation') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.introSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Entrance ' + tvBtn('intro', 'Entrance Animation') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.introSkill) + '</div></div>');
     }
     if (stageKit.activeSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>ACTIVE SKILL ' + tvBtn('active', 'Active Skill') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.activeSkill) + '</div>' + (stageKit.activeSkillCondition ? '<small class="card-back-cond">Condition: ' + esc(stageKit.activeSkillCondition) + '</small>' : '') + '</div>');
+      kitBlocks.push('<div class="kit-block"><h3>Active skill ' + tvBtn('active', 'Active Skill') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.activeSkill) + '</div>' + (stageKit.activeSkillCondition ? '<small class="card-back-cond">Condition: ' + esc(stageKit.activeSkillCondition) + '</small>' : '') + '</div>');
     }
     if (stageKit.standbySkill) {
-      kitBlocks.push('<div class="kit-block"><h3>STANDBY SKILL ' + tvBtn('standby', 'Standby Skill') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.standbySkill) + '</div>' + (stageKit.standbyCondition ? '<small class="card-back-cond">Condition: ' + esc(stageKit.standbyCondition) + '</small>' : '') + '</div>');
+      kitBlocks.push('<div class="kit-block"><h3>Standby skill ' + tvBtn('standby', 'Standby Skill') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.standbySkill) + '</div>' + (stageKit.standbyCondition ? '<small class="card-back-cond">Condition: ' + esc(stageKit.standbyCondition) + '</small>' : '') + '</div>');
     }
     if (stageKit.finishSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>FINISH EFFECT ' + tvBtn('finish', 'Finish Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.finishSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Finish effect ' + tvBtn('finish', 'Finish Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.finishSkill) + '</div></div>');
     }
     if (stageKit.domainSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>DOMAIN ' + tvBtn('domain', 'Domain Expansion') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.domainSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Domain ' + tvBtn('domain', 'Domain Expansion') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.domainSkill) + '</div></div>');
     }
     if (stageKit.revivalSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>REVIVAL ' + tvBtn('revival', 'Revival Counter') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.revivalSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Revival ' + tvBtn('revival', 'Revival Counter') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.revivalSkill) + '</div></div>');
     }
     if (stageKit.hasKoScreen) {
-      kitBlocks.push('<div class="kit-block"><h3>K.O. SCREEN ' + tvBtn('ko', 'K.O. Screen') + '</h3><p>Triggers exclusive victory cinematic frame when landing the finishing blow.</p></div>');
+      kitBlocks.push('<div class="kit-block"><h3>K.O. screen ' + tvBtn('ko', 'K.O. Screen') + '</h3><p>Plays a special victory screen when this card lands the finishing blow.</p></div>');
     }
   }
 
@@ -2762,7 +2800,7 @@ function renderDetails(opts) {
         var iconUrl = typeof dokkanStatusIconUrl === 'function' ? dokkanStatusIconUrl(t) : '';
         return '<span class="' + (iconUrl ? 'has-status-ico' : '') + '">' +
           (iconUrl ? '<img class="status-ico-inline" src="' + esc(iconUrl) + '" alt="">' : '') +
-          esc(t) + '</span>';
+          esc(t.charAt(0) + t.slice(1).toLowerCase().replace(/\bk\.o\./, 'K.O.').replace(/\bko\b/, 'KO').replace(/\b(atk|def|ki)\b/g, function (s) { return s === 'ki' ? 'Ki' : s.toUpperCase(); })) + '</span>';
       }).join('') + '</div>'
     : '';
 
@@ -2788,38 +2826,39 @@ function renderDetails(opts) {
     return '<div class="chance-tier-row ' + (isActive ? 'active-tier' : '') + '">' +
       '<span class="chance-tier-label">' + esc(t.name) + '</span>' +
       '<span class="chance-tier-rate">' + esc(t.pct) + '</span>' +
-      '<span class="chance-tier-state">' + (isActive ? '★ ' + esc(match.details) : '—') + '</span>' +
+      '<span class="chance-tier-state">' + (isActive ? esc(match.details) : '') + '</span>' +
     '</div>';
   }).join('');
 
   var detectedSummaryHtml = chances.activeMatches.length
-    ? '<div class="cheat-summary-pillbox"><b>★ Detected on ' + esc(activeStage.rarity || c.rarity) + (activeTier !== 'base' ? ' (' + esc(activeTier) + ')' : '') + ':</b> ' + chances.activeMatches.map(function (m) {
+    ? '<div class="cheat-summary-pillbox"><b>In this kit</b> ' + chances.activeMatches.map(function (m) {
         var mIco = matchIconForDetail(m.details);
         return '<span class="summary-chip">' +
           (mIco ? '<img class="status-ico-inline" src="' + esc(mIco) + '" alt="">' : '') +
           esc(m.tier) + ' (' + esc(m.pct) + ' ' + esc(m.details) + ')</span>';
       }).join(' ') + '</div>'
-    : '<div class="cheat-summary-pillbox subtle">No percentage passive text on this stage. Evasion/Crit/Additional roll chances rely on Hidden Potential.</div>';
+    : '<div class="cheat-summary-pillbox subtle">No chance-based effects in this kit. Dodge, critical and additional rolls come from Hidden Potential alone.</div>';
 
   var statusIcons = (!stageKit._needsFetch && typeof getCardStatusIcons === 'function') ? getCardStatusIcons(effectiveCard) : [];
   var statusWindowHtml = '<div class="cheat-window status-cheat-window">' +
-    '<div class="cheat-window-header"><span class="window-title">BATTLE STATUS ICONS</span><span class="window-tag">' + statusIcons.length + ' ACTIVE</span></div>' +
+    '<div class="cheat-window-header"><h3 class="window-title">Battle effects</h3></div>' +
     '<div class="cheat-window-body">' +
       (statusIcons.length
         ? '<div class="dokkan-status-strip">' + statusIcons.map(function (st) {
             return '<span class="dokkan-status-badge" title="' + esc(st.label) + '"><img src="' + esc(st.icon) + '" alt="' + esc(st.label) + '"><span>' + esc(st.label) + '</span></span>';
           }).join('') + '</div>'
-        : '<p class="window-desc">No special passive battle status icons detected on this stage.</p>') +
+        : '<p class="window-desc">None found in the kit text.</p>') +
     '</div>' +
   '</div>';
 
   var tabsNav = '<div class="detail-tabs modal-detail-tabs" role="tablist">' +
-    '<button type="button" role="tab" aria-selected="' + (detailTab === 'overview') + '" class="' + (detailTab === 'overview' ? 'active' : '') + '" data-detail-tab="overview">Overview &amp; Cheat Sheet</button>' +
-    '<button type="button" role="tab" aria-selected="' + (detailTab === 'kit') + '" class="' + (detailTab === 'kit' ? 'active' : '') + '" data-detail-tab="kit">Full Kit &amp; Animations</button>' +
-    '<button type="button" role="tab" aria-selected="' + (detailTab === 'progress') + '" class="' + (detailTab === 'progress' ? 'active' : '') + '" data-detail-tab="progress">My Progress</button>' +
-    '<button type="button" role="tab" aria-selected="' + (detailTab === 'categories') + '" class="' + (detailTab === 'categories' ? 'active' : '') + '" data-detail-tab="categories">Links &amp; Categories</button>' +
+    '<button type="button" role="tab" aria-selected="' + (detailTab === 'overview') + '" class="' + (detailTab === 'overview' ? 'active' : '') + '" data-detail-tab="overview">Overview</button>' +
+    '<button type="button" role="tab" aria-selected="' + (detailTab === 'kit') + '" class="' + (detailTab === 'kit' ? 'active' : '') + '" data-detail-tab="kit">Kit</button>' +
+    '<button type="button" role="tab" aria-selected="' + (detailTab === 'progress') + '" class="' + (detailTab === 'progress' ? 'active' : '') + '" data-detail-tab="progress">My progress</button>' +
+    '<button type="button" role="tab" aria-selected="' + (detailTab === 'categories') + '" class="' + (detailTab === 'categories' ? 'active' : '') + '" data-detail-tab="categories">Links &amp; categories</button>' +
   '</div>';
 
+  var stageRenamed = displayName !== c.name || displayTitle !== c.title;
   var overviewSwitcher = renderStageAndTierBar(awakeningStages, c._selectedArtIdx, ezaTiers, activeTier, false, c);
   var kitSwitcher = renderStageAndTierBar(awakeningStages, c._selectedArtIdx, ezaTiers, activeTier, true, c);
 
@@ -2832,7 +2871,7 @@ function renderDetails(opts) {
           '<div class="card-foil-border"></div>' +
           '<div class="card-front-top-orbs">' +
             '<div class="card-type-orb ' + esc(String(c.type || '').toLowerCase()) + '">' +
-              '<span class="type-class">' + esc(c.unitClass === 'Extreme' ? 'EXT' : 'SUPER') + '</span>' +
+              '<span class="type-class">' + esc(c.unitClass || '') + '</span>' +
               '<span class="type-name">' + esc(c.type || 'AGL') + '</span>' +
             '</div>' +
             '<div class="card-rarity-crest" id="card-front-rarity">' + esc(activeCrestText) + '</div>' +
@@ -2841,62 +2880,57 @@ function renderDetails(opts) {
         '</div>' +
         overviewSwitcher +
         '<div class="inspector-nameplate">' +
-          '<div class="card-front-title-text">' + esc(displayTitle) + '</div>' +
-          '<div class="card-front-name-text">' + esc(displayName) + '</div>' +
+          (stageRenamed ? '<div class="card-front-title-text">' + esc(displayTitle) + '</div><div class="card-front-name-text">' + esc(displayName) + '</div>' : '') +
           '<div class="card-front-stats-grid">' +
-            '<div class="stat-pill"><span>LV</span> <b>' + esc(isMainStage ? c.level : displayMaxLv) + '/' + displayMaxLv + '</b></div>' +
-            '<div class="stat-pill"><span>SA</span> <b>' + esc(isMainStage ? c.sa : displayMaxSA) + '/' + esc(isMainStage ? (c.targetSA || displayMaxSA) : displayMaxSA) + '</b></div>' +
+            '<div class="stat-pill"><span>LV</span> <b>' + esc(isMainStage && owned ? c.level : displayMaxLv) + '/' + displayMaxLv + '</b></div>' +
+            '<div class="stat-pill"><span>SA</span> <b>' + esc(isMainStage && owned ? c.sa : displayMaxSA) + '/' + esc(isMainStage ? (c.targetSA || displayMaxSA) : displayMaxSA) + '</b></div>' +
             '<div class="stat-pill"><span>HP</span> <b>' + esc((effectiveCard.stats && effectiveCard.stats.hp) || '—') + '</b></div>' +
             '<div class="stat-pill"><span>ATK</span> <b>' + esc((effectiveCard.stats && effectiveCard.stats.atk) || '—') + '</b></div>' +
             '<div class="stat-pill"><span>DEF</span> <b>' + esc((effectiveCard.stats && effectiveCard.stats.def) || '—') + '</b></div>' +
           '</div>' +
         '</div>' +
-        statusWindowHtml +
       '</div>' +
       '<div class="inspector-cheat-column">' +
+        statusWindowHtml +
         '<div class="cheat-window">' +
           '<div class="cheat-window-header">' +
-            '<span class="window-title">DOKKAN CHANCE TIERS</span>' +
-            '<span class="window-tag">' + esc(activeStage.rarity || c.rarity || 'UR') + (activeTier !== 'base' ? ' · ' + esc(activeTier) : '') + '</span>' +
+            '<h3 class="window-title">What “chance” means here</h3>' +
           '</div>' +
           '<div class="cheat-window-body">' +
-            '<p class="window-desc">Dokkan probability tiers. Highlighted rows are active on this stage:</p>' +
             '<div class="chance-tiers-list">' + chanceRowsHtml + '</div>' +
             detectedSummaryHtml +
           '</div>' +
         '</div>' +
         '<div class="cheat-window">' +
           '<div class="cheat-window-header">' +
-            '<span class="window-title">BATTLE MECHANICS &amp; DEFENSE</span>' +
-            '<span class="window-tag">RULES</span>' +
+            '<h3 class="window-title">Defence</h3>' +
           '</div>' +
           '<div class="cheat-window-body">' +
             '<div class="cheat-mech-grid">' +
               '<div class="mech-cell ' + (effectiveCard.hasGuard || /guards?\s+all\s+attacks/i.test(effectiveCard.passive || '') ? 'active-mech' : '') + '">' +
-                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="assets/dokkan-icons/guard.png" alt=""><b>GUARD</b></span>' + ((effectiveCard.hasGuard || /guards?\s+all\s+attacks/i.test(effectiveCard.passive || '')) ? '<span class="mech-active-badge">★ ACTIVE</span>' : '') + '</div>' +
-                '<p>Converts incoming attacks to Type Disadvantage (0.5x damage) and blocks critical hits.</p>' +
+                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/guard.png')) + '" alt=""><b>Guard</b></span>' + ((effectiveCard.hasGuard || /guards?\s+all\s+attacks/i.test(effectiveCard.passive || '')) ? '<span class="mech-active-badge">Has it</span>' : '') + '</div>' +
+                '<p>Attacks land as if at a type disadvantage, and cannot crit.</p>' +
               '</div>' +
               '<div class="mech-cell ' + (effectiveCard.hasDamageReduction || /damage\s+reduction\s+rate|reduces?\s+damage\s+received/i.test(effectiveCard.passive || '') ? 'active-mech' : '') + '">' +
-                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="assets/dokkan-icons/damage-reduction.png" alt=""><b>DAMAGE REDUCTION</b></span>' + ((effectiveCard.hasDamageReduction || /damage\s+reduction\s+rate|reduces?\s+damage\s+received/i.test(effectiveCard.passive || '')) ? '<span class="mech-active-badge">★ ACTIVE</span>' : '') + '</div>' +
-                '<p>Percentage deduction before defense calculation. Stacks additively with items.</p>' +
+                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/damage-reduction.png')) + '" alt=""><b>Damage reduction</b></span>' + ((effectiveCard.hasDamageReduction || /damage\s+reduction\s+rate|reduces?\s+damage\s+received/i.test(effectiveCard.passive || '')) ? '<span class="mech-active-badge">Has it</span>' : '') + '</div>' +
+                '<p>Takes a percentage off damage before DEF is applied. Adds up with items.</p>' +
               '</div>' +
               '<div class="mech-cell ' + (effectiveCard.hasTarget || /\btaunt\b|directs?\s+(?:all\s+)?(?:attacks|enemy\s+attacks)\s+to/i.test(effectiveCard.passive || effectiveCard.activeSkill || '') ? 'active-mech' : '') + '">' +
-                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="assets/dokkan-icons/target.png" alt=""><b>TARGET / TAUNT</b></span>' + ((effectiveCard.hasTarget || /\btaunt\b|directs?\s+(?:all\s+)?(?:attacks|enemy\s+attacks)\s+to/i.test(effectiveCard.passive || effectiveCard.activeSkill || '')) ? '<span class="mech-active-badge">★ ACTIVE</span>' : '') + '</div>' +
-                '<p>Forces single-target enemy attacks onto this unit.</p>' +
+                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/target.png')) + '" alt=""><b>Taunt</b></span>' + ((effectiveCard.hasTarget || /\btaunt\b|directs?\s+(?:all\s+)?(?:attacks|enemy\s+attacks)\s+to/i.test(effectiveCard.passive || effectiveCard.activeSkill || '')) ? '<span class="mech-active-badge">Has it</span>' : '') + '</div>' +
+                '<p>Draws single-target attacks to this card.</p>' +
               '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
         '<div class="cheat-window">' +
           '<div class="cheat-window-header">' +
-            '<span class="window-title">HIDDEN POTENTIAL ROLL RATES</span>' +
-            '<span class="window-tag">POTENTIAL</span>' +
+            '<h3 class="window-title">Hidden Potential rolls</h3>' +
           '</div>' +
           '<div class="cheat-window-body">' +
             '<div class="pot-rates-grid">' +
-              '<div class="pot-rate-box"><img class="pot-status-ico" src="assets/dokkan-icons/additional.png" alt=""><span class="pot-label">ADDITIONAL (LV ' + (c.additional || 0) + ')</span><span class="pot-pct">' + ((c.additional || 0) * 2) + '%</span><small>2% per pt</small></div>' +
-              '<div class="pot-rate-box"><img class="pot-status-ico" src="assets/dokkan-icons/critical.png" alt=""><span class="pot-label">CRITICAL (LV ' + (c.critical || 0) + ')</span><span class="pot-pct">' + ((c.critical || 0) * 2) + '%</span><small>2% per pt</small></div>' +
-              '<div class="pot-rate-box"><img class="pot-status-ico" src="assets/dokkan-icons/evasion.png" alt=""><span class="pot-label">DODGE (LV ' + (c.dodge || 0) + ')</span><span class="pot-pct">' + (c.dodge || 0) + '%</span><small>1% per pt</small></div>' +
+              '<div class="pot-rate-box"><img class="pot-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/additional.png')) + '" alt=""><span class="pot-label">Additional, level ' + (c.additional || 0) + '</span><span class="pot-pct">' + ((c.additional || 0) * 2) + '%</span></div>' +
+              '<div class="pot-rate-box"><img class="pot-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/critical.png')) + '" alt=""><span class="pot-label">Critical, level ' + (c.critical || 0) + '</span><span class="pot-pct">' + ((c.critical || 0) * 2) + '%</span></div>' +
+              '<div class="pot-rate-box"><img class="pot-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/evasion.png')) + '" alt=""><span class="pot-label">Dodge, level ' + (c.dodge || 0) + '</span><span class="pot-pct">' + (c.dodge || 0) + '%</span></div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -2907,17 +2941,15 @@ function renderDetails(opts) {
   var kitPanel = '<div class="detail-tab-content ' + (detailTab === 'kit' ? 'active' : '') + '" data-detail-panel="kit">' +
     '<div class="kit-stage-header">' +
       kitSwitcher +
-      '<div class="kit-stage-context">' +
-        '<span class="kit-stage-badge">' + esc(activeStage.rarity || c.rarity || 'UR') + '</span>' +
-        (activeTier !== 'base' ? '<span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') +
-        '<span class="kit-stage-title">' + esc(displayTitle ? '[' + displayTitle + '] ' + displayName : displayName) + '</span>' +
-      '</div>' +
+      (stageRenamed ? '<div class="kit-stage-context">' + esc(displayTitle ? '[' + displayTitle + '] ' + displayName : displayName) + '</div>' : '') +
     '</div>' +
     animTagsHtml +
-    '<div class="kit-blocks-stack">' + (kitBlocks.length ? kitBlocks.join('') : '<div class="kit-block"><p class="kit-empty">No kit data loaded on this stage yet.</p></div>') + '</div>' +
+    '<div class="kit-blocks-stack">' + (kitBlocks.length ? kitBlocks.join('') : '<div class="kit-block"><p class="kit-empty">No kit text yet. Load the card catalog from the Box page to fill it in.</p></div>') + '</div>' +
   '</div>';
 
-  var progressPanel = '<div class="detail-tab-content ' + (detailTab === 'progress' ? 'active' : '') + '" data-detail-panel="progress">' +
+  var progressPanel = '<div class="detail-tab-content ' + (detailTab === 'progress' ? 'active' : '') + '" data-detail-panel="progress">' + (!owned
+    ? '<div class="synergy-empty"><b>This card is not in your box.</b><p>Add it to track its level, Super Attack and Hidden Potential.</p><button type="button" class="btn btn-primary" data-add-card>Add to box</button></div>'
+    :
     '<div class="stat-editor-grid">' +
       fieldInput('Character name', 'name', c.name, 'text') +
       fieldInput('Card title', 'title', c.title, 'text') +
@@ -2935,8 +2967,8 @@ function renderDetails(opts) {
       fieldInput('ATK (max)', 'atk', c.stats && c.stats.atk || '', 'text') +
       fieldInput('DEF (max)', 'def', c.stats && c.stats.def || '', 'text') +
     '</div>' +
-    '<div class="edit-field" style="margin-top:10px"><span>MY NOTES</span><input data-edit="personalNote" value="' + esc(c.personalNote || '') + '" placeholder="Farm route, team role, awakening target&hellip;"></div>' +
-    '<div class="modal-actions" style="margin-top:14px"><button type="button" class="btn btn-primary" data-save-detail>Save progress</button><button type="button" class="danger-btn" data-remove-card>Remove from box</button></div>' +
+    '<div class="edit-field" style="margin-top:10px"><span>My notes</span><input data-edit="personalNote" value="' + esc(c.personalNote || '') + '" placeholder="Farm route, team role, awakening target&hellip;"></div>' +
+    '<div class="modal-actions" style="margin-top:14px"><button type="button" class="btn btn-primary" data-save-detail>Save progress</button><button type="button" class="danger-btn" data-remove-card>Remove from box</button></div>') +
   '</div>';
 
   var buildCompatTags = function (items, kind) {
@@ -2949,16 +2981,16 @@ function renderDetails(opts) {
         : [];
       var bonus = kind === 'link' && typeof getLinkSkillBonus === 'function' ? getLinkSkillBonus(item) : null;
       var countChip = partners.length ? '<b class="tag-partner-count tabular">' + partners.length + '</b>' : '';
-      return '<button type="button" class="tag tag-compat-trigger' + (partners.length ? ' has-partners' : '') + '" data-compat-kind="' + esc(kind) + '" data-compat-val="' + esc(item) + '"' + (bonus && bonus.label ? ' title="' + esc(bonus.label) + ' — hover to view box partners"' : ' title="Hover to view compatible box units"') + '>' +
+      return '<button type="button" class="tag tag-compat-trigger' + (partners.length ? ' has-partners' : '') + '" data-compat-kind="' + esc(kind) + '" data-compat-val="' + esc(item) + '"' + (bonus && bonus.label ? ' title="' + esc(bonus.label) + '"' : '') + '>' +
         '<span>' + esc(item) + '</span>' + countChip +
       '</button>';
     }).join('');
   };
 
   var categoriesPanel = '<div class="detail-tab-content ' + (detailTab === 'categories' ? 'active' : '') + '" data-detail-panel="categories">' +
-    '<div class="compat-hint-banner">Hover or focus any <b>Link Skill</b> or <b>Category</b> to inspect compatible cards in your box and shared link ratios.</div>' +
-    '<div class="kit-block"><h3>LINK SKILLS</h3><div class="tag-cloud">' + buildCompatTags(c.links || [], 'link') + '</div></div>' +
-    '<div class="kit-block" style="margin-top:12px"><h3>CATEGORIES</h3><div class="tag-cloud">' + buildCompatTags(c.categories || [], 'category') + '</div></div>' +
+    '<div class="compat-hint-banner">Pick a link or category to see which of your cards share it.</div>' +
+    '<div class="kit-block"><h3>Link skills</h3><div class="tag-cloud">' + buildCompatTags(c.links || [], 'link') + '</div></div>' +
+    '<div class="kit-block" style="margin-top:12px"><h3>Categories</h3><div class="tag-cloud">' + buildCompatTags(c.categories || [], 'category') + '</div></div>' +
   '</div>';
 
   content.innerHTML = tabsNav + overviewPanel + kitPanel + progressPanel + categoriesPanel;
@@ -3001,7 +3033,7 @@ function renderDetails(opts) {
       if (typeof renderTeam === 'function') renderTeam();
       if (typeof activeView !== 'undefined' && activeView === 'training' && typeof renderTraining === 'function') renderTraining();
       renderDetails({ preserveScroll: true });
-      if (typeof toast === 'function') toast(c.useAltArt ? 'Switched to Alternate Art.' : 'Switched to Standard Art.', 'ok');
+      if (typeof toast === 'function') toast(c.useAltArt ? 'Alternate art on.' : 'Alternate art off.', 'ok');
     };
   });
 
@@ -3047,6 +3079,13 @@ function renderDetails(opts) {
   if (saveBtn) {
     saveBtn.onclick = function () {
       saveDetail(content);
+    };
+  }
+  var addBtn = $('[data-add-card]', content);
+  if (addBtn) {
+    addBtn.onclick = function () {
+      addOwned(c);
+      renderDetails();
     };
   }
   var rmBtn = $('[data-remove-card]', content);
@@ -3133,19 +3172,19 @@ function getSlotComparisonPartner(slotKey) {
 function getSlotDisplayMeta(slotKey) {
   var isClash = state.teamMode === 'clash';
   var map = {
-    '0': { label: 'LEADER', title: 'Leader (Rotation 1 · Slot 1)', tone: 'leader' },
-    '1': { label: 'SLOT 2', title: 'Rotation 1 · Slot 2', tone: 'rot1' },
-    '4': { label: 'SLOT 3', title: 'Floater 1 (Rotation 1 · Slot 3)', tone: 'floater' },
-    '5': { label: 'SLOT 3', title: 'Floater 2 (Center Floater)', tone: 'floater' },
+    '0': { label: 'Leader', title: 'Leader (Rotation 1 · Slot 1)', tone: 'leader' },
+    '1': { label: 'Slot 2', title: 'Rotation 1 · Slot 2', tone: 'rot1' },
+    '4': { label: 'Floater', title: 'Floater, rotation 1', tone: 'floater' },
+    '5': { label: 'Floater', title: 'Floater 2 (Center Floater)', tone: 'floater' },
     'lead2': {
-      label: isClash ? 'SUB LEADER' : 'FRIEND',
+      label: isClash ? 'Sub-leader' : 'Friend',
       title: isClash ? 'Sub-Leader (Rotation 2 · Slot 1)' : 'Friend Leader (Rotation 2 · Slot 1)',
       tone: isClash ? 'sublead' : 'friend'
     },
-    '2': { label: 'SLOT 2', title: 'Rotation 2 · Slot 2', tone: 'rot2' },
-    '3': { label: 'SLOT 3', title: 'Floater 3 (Rotation 2 · Slot 3)', tone: 'floater' }
+    '2': { label: 'Slot 2', title: 'Rotation 2 · Slot 2', tone: 'rot2' },
+    '3': { label: 'Floater', title: 'Floater, rotation 2', tone: 'floater' }
   };
-  return map[String(slotKey)] || { label: 'SLOT', title: 'Team Slot', tone: 'rot1' };
+  return map[String(slotKey)] || { label: 'Slot', title: 'Team Slot', tone: 'rot1' };
 }
 
 function formatBuffPct(n) {
@@ -3172,12 +3211,12 @@ function slotTileHtml(slotKey, card, leaderCard, secondLeadCard) {
   var actionBtns = '';
   if (card) {
     actionBtns = '<div class="tb-slot-actions" draggable="false">' +
-      '<button type="button" class="tb-slot-ico" draggable="false" data-inspect-key="' + esc(kStr) + '" title="Inspect character dossier" aria-label="Inspect ' + esc(card.name) + '">ⓘ</button>' +
+      '<button type="button" class="tb-slot-ico" draggable="false" data-inspect-key="' + esc(kStr) + '" title="Open card" aria-label="Open ' + esc(card.name) + '">' + icon('info') + '</button>' +
       (movable
-        ? '<button type="button" class="tb-slot-ico' + (isSwapSrc ? ' active' : '') + '" draggable="false" data-swap-key="' + esc(kStr) + '" title="Swap slot position" aria-label="Swap ' + esc(card.name) + '">⇄</button>'
+        ? '<button type="button" class="tb-slot-ico' + (isSwapSrc ? ' active' : '') + '" draggable="false" data-swap-key="' + esc(kStr) + '" title="Swap position" aria-label="Swap ' + esc(card.name) + '">' + icon('swap') + '</button>'
         : '') +
       '<button type="button" class="tb-slot-ico is-danger" draggable="false" data-remove-key="' + esc(kStr) + '" title="Remove from slot" aria-label="Remove ' + esc(card.name) + '">' +
-        '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 4.2h11M6 4.2V2.7h4v1.5M4.4 4.2l.7 9h5.8l.7-9"/></svg>' +
+        icon('x') +
       '</button>' +
     '</div>';
   }
@@ -3185,11 +3224,11 @@ function slotTileHtml(slotKey, card, leaderCard, secondLeadCard) {
   var bodyHtml = '';
   if (!card) {
     bodyHtml = '<div role="button" tabindex="0" class="tb-slot-pick tb-slot-empty" data-pick-slot="' + esc(kStr) + '" aria-label="Choose unit for ' + esc(meta.title) + '">' +
-      '<span class="tb-empty-plus">＋</span>' +
+      '<span class="tb-empty-plus">' + icon('plus') + '</span>' +
       '<span class="tb-empty-copy">' + (swapReady ? 'Drop here' : 'Choose unit') + '</span>' +
     '</div>';
   } else {
-    bodyHtml = '<div role="button" tabindex="0" class="tb-slot-pick tb-slot-card-btn" data-pick-slot="' + esc(kStr) + '" aria-label="' + esc(card.name) + ' in ' + esc(meta.title) + '" title="' + esc(card.name) + (canDrag ? ' — drag to move slot or click to change' : ' — click to change unit') + '">' +
+    bodyHtml = '<div role="button" tabindex="0" class="tb-slot-pick tb-slot-card-btn" data-pick-slot="' + esc(kStr) + '" aria-label="' + esc(card.name) + ' in ' + esc(meta.title) + '" title="' + esc(card.name) + (canDrag ? '. Drag to move, click to change.' : '. Click to change.') + '">' +
       '<div class="tb-card-frame type-' + esc(type.toLowerCase() || 'int') + ' rarity-' + esc(rarity.toLowerCase()) + '">' +
         art(card, 'tb-unit-art') +
         '<span class="tb-crest-top-right">' +
@@ -3201,7 +3240,7 @@ function slotTileHtml(slotKey, card, leaderCard, secondLeadCard) {
         (card.useAltArt && card.altArt && card.altArt.id ? '<span class="tb-crest-alt">ALT</span>' : '') +
       '</div>' +
       '<div class="tb-buff-strip cov-' + esc(buffs.coverage) + '">' +
-        '<div><span>KI</span><b class="tabular">+' + buffs.ki + '</b></div>' +
+        '<div><span>Ki</span><b class="tabular">+' + buffs.ki + '</b></div>' +
         '<div><span>HP</span><b class="tabular">' + formatBuffPct(buffs.hp) + '</b></div>' +
         '<div><span>ATK</span><b class="tabular">' + formatBuffPct(buffs.atk) + '</b></div>' +
         '<div><span>DEF</span><b class="tabular">' + formatBuffPct(buffs.def) + '</b></div>' +
@@ -3222,13 +3261,10 @@ function supportMemoryTileHtml() {
   var mem = state.supportMemory && state.supportMemory.name ? state.supportMemory : null;
   if (!mem) {
     return '<div class="tb-slot tone-memory tb-memory-tile">' +
-      '<div class="tb-slot-head"><span class="tb-slot-role">SUPPORT MEMORY</span></div>' +
+      '<div class="tb-slot-head"><span class="tb-slot-role">Support memory</span></div>' +
       '<button type="button" class="tb-memory-empty" id="tb-memory-slot-btn">' +
         '<span class="tb-film-icon" aria-hidden="true">' +
-          '<svg viewBox="0 0 28 24" width="28" height="24" fill="none" stroke="currentColor" stroke-width="1.6">' +
-            '<rect x="2" y="3" width="24" height="18" rx="2.5"/>' +
-            '<path d="M7 3v18M21 3v18M2 9h5M2 15h5M21 9h5M21 15h5M7 12h14"/>' +
-          '</svg>' +
+          icon('film') +
         '</span>' +
         '<span class="tb-memory-choose">Choose memory</span>' +
       '</button>' +
@@ -3237,15 +3273,15 @@ function supportMemoryTileHtml() {
   var color = String(mem.filmColor || 'yellow').toLowerCase();
   return '<div class="tb-slot tone-memory tb-memory-tile has-memory film-' + esc(color) + '">' +
     '<div class="tb-slot-head">' +
-      '<span class="tb-slot-role">SUPPORT MEMORY</span>' +
+      '<span class="tb-slot-role">Support memory</span>' +
       '<div class="tb-slot-actions">' +
-        '<button type="button" class="tb-slot-ico is-danger" id="tb-memory-clear-btn" title="Remove Support Memory" aria-label="Remove Support Memory">×</button>' +
+        '<button type="button" class="tb-slot-ico is-danger" id="tb-memory-clear-btn" title="Remove Support Memory" aria-label="Remove Support Memory">' + icon('x') + '</button>' +
       '</div>' +
     '</div>' +
     '<button type="button" class="tb-memory-card" id="tb-memory-slot-btn" title="' + esc(mem.effect || '') + '">' +
       '<div class="tb-memory-film-row">' +
-        '<span class="tb-film-tag film-' + esc(color) + '">' + esc(color.toUpperCase()) + ' FILM</span>' +
-        '<span class="tb-film-cost tabular">' + esc(mem.filmCost || 100) + ' Film</span>' +
+        '<span class="tb-film-tag film-' + esc(color) + '">' + esc(color) + ' film</span>' +
+        '<span class="tb-film-cost tabular">' + 'Cost ' + esc(mem.filmCost || 100) + '</span>' +
       '</div>' +
       '<b class="tb-memory-name">' + esc(mem.name) + '</b>' +
       '<small class="tb-memory-effect">' + esc(mem.effect || mem.condition || '') + '</small>' +
@@ -3391,12 +3427,11 @@ function drawRotationSvgLines() {
     var syn = computePairSynergy(uA, uB);
     var isFocus = activeEdge === edge.key;
 
-    var stroke = edge.lane === 'rot1' ? '#63a8ff' : '#b48cff';
-    if (isFocus) stroke = '#ffd86b';
+    var stroke = isFocus ? 'var(--radar)' : (edge.lane === 'rot1' ? 'var(--lane-1)' : 'var(--lane-2)');
     var sw = isFocus ? 2.8 : (syn.totalLinks >= 5 ? 2.2 : 1.7);
     var opacity = isFocus ? '1' : (syn.totalLinks === 0 ? '0.35' : '0.82');
 
-    linesHtml += '<line x1="' + Math.round(p1.x) + '" y1="' + Math.round(p1.y) + '" x2="' + Math.round(p2.x) + '" y2="' + Math.round(p2.y) + '" stroke="' + stroke + '" stroke-width="' + sw + '" opacity="' + opacity + '"/>';
+    linesHtml += '<line x1="' + Math.round(p1.x) + '" y1="' + Math.round(p1.y) + '" x2="' + Math.round(p2.x) + '" y2="' + Math.round(p2.y) + '" style="stroke:' + stroke + '" stroke-width="' + sw + '" opacity="' + opacity + '"/>';
 
     var bx = Math.round(p1.x + (p2.x - p1.x) * edge.badgeT);
     var by = Math.round(p1.y + (p2.y - p1.y) * edge.badgeT);
@@ -3420,7 +3455,7 @@ if (typeof window !== 'undefined' && !window._senzuRotationResizeBound) {
 
 function renderInspectorOverview(slotsMap, breakdown) {
   var isClash = state.teamMode === 'clash';
-  var secondRoleLabel = isClash ? 'Sub Leader' : 'Friend';
+  var secondRoleLabel = isClash ? 'Sub-leader' : 'Friend';
   var ordered = [slotsMap.r1s1, slotsMap.r1s2, slotsMap.f1, slotsMap.f2, slotsMap.r2s1, slotsMap.r2s2, slotsMap.f3].filter(Boolean);
   var totalCost = ordered.reduce(function (sum, u) { return sum + Number(u.cost || 0); }, 0);
   var filledCount = ordered.length;
@@ -3465,7 +3500,7 @@ function renderInspectorOverview(slotsMap, breakdown) {
       '<button type="button" class="tb-lead-toggle" data-lead-accordion="' + esc(key) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">' +
         art(card, 'tb-lead-thumb') +
         '<div class="tb-lead-copy"><small>' + esc(label) + '</small><b>' + esc(card.name) + '</b></div>' +
-        '<span class="tb-lead-frac tabular' + (coveredCount < filledCount ? ' is-warn' : ' is-full') + '">' + coveredCount + '/' + filledCount + ' ▾</span>' +
+        '<span class="tb-lead-frac tabular' + (coveredCount < filledCount ? ' is-warn' : ' is-full') + '">' + coveredCount + '/' + filledCount + '</span>' + icon('chevron-down') + '' +
       '</button>' +
       (isOpen ? '<div class="tb-lead-body"><p>' + esc(skillTxt || 'No leader skill text stored on this record.') + '</p>' + uncoveredHtml + '</div>' : '') +
     '</div>';
@@ -3474,7 +3509,7 @@ function renderInspectorOverview(slotsMap, breakdown) {
   var memHtml = '';
   if (state.supportMemory && state.supportMemory.name) {
     memHtml = '<div class="tb-mem-summary">' +
-      '<span>SUPPORT MEMORY</span>' +
+      '<span>Support memory</span>' +
       '<div><b>' + esc(state.supportMemory.name) + '</b><small>' + esc(state.supportMemory.effect || '') + '</small></div>' +
     '</div>';
   }
@@ -3484,12 +3519,12 @@ function renderInspectorOverview(slotsMap, breakdown) {
 
   return '<div class="tb-ov-stack">' +
     '<section class="tb-ov-section">' +
-      '<h3>Team Summary</h3>' +
+      '<h3>Team</h3>' +
       '<div class="tb-summary-pair">' +
         '<div class="tb-metric-box">' +
           '<small>Team cost</small>' +
           '<strong class="tabular">' + totalCost + '</strong>' +
-          '<span>' + (isClash ? 'Includes Sub-Leader' : 'Includes Friend') + '</span>' +
+          '<span>' + (isClash ? 'including the sub-leader' : 'including the friend') + '</span>' +
         '</div>' +
         '<div class="tb-metric-box">' +
           '<small>Cards</small>' +
@@ -3497,12 +3532,12 @@ function renderInspectorOverview(slotsMap, breakdown) {
           '<div class="tb-progress-track"><i style="width:' + pctCards + '%"></i></div>' +
         '</div>' +
       '</div>' +
-      (rarityChips ? '<div class="tb-sub-block"><span class="tb-micro-kicker">RARITY</span><div class="tb-chips-row">' + rarityChips + '</div></div>' : '') +
-      (typeChips ? '<div class="tb-sub-block"><span class="tb-micro-kicker">TYPE</span><div class="tb-chips-row">' + typeChips + '</div></div>' : '') +
+      (rarityChips ? '<div class="tb-sub-block"><span class="tb-micro-kicker">Rarity</span><div class="tb-chips-row">' + rarityChips + '</div></div>' : '') +
+      (typeChips ? '<div class="tb-sub-block"><span class="tb-micro-kicker">Type</span><div class="tb-chips-row">' + typeChips + '</div></div>' : '') +
       memHtml +
     '</section>' +
     '<section class="tb-ov-section">' +
-      '<h3>Leader Skills</h3>' +
+      '<h3>Leader skills</h3>' +
       '<div class="tb-lead-list">' +
         leaderRowHtml('leader', 'Leader', slotsMap.r1s1, breakdown.leaderCoveredCount, breakdown.uncoveredByLeader) +
         leaderRowHtml('second', secondRoleLabel, slotsMap.r2s1, breakdown.secondCoveredCount, breakdown.uncoveredBySecond) +
@@ -3517,7 +3552,7 @@ function renderInspectorOverview(slotsMap, breakdown) {
           '<div class="tb-progress-track is-gold"><i style="width:' + breakdown.totalScore + '%"></i></div>' +
         '</div>' +
         '<div class="tb-syn-sub">' +
-          '<div><span>Leader Skills</span><b class="tabular">' + breakdown.leaderScore + '/70</b></div>' +
+          '<div><span>Leader skills</span><b class="tabular">' + breakdown.leaderScore + '/70</b></div>' +
           '<div class="tb-mini-bar"><i style="width:' + leaderPct + '%"></i></div>' +
           '<div><span>Rotation links</span><b class="tabular">' + breakdown.linkScore + '/30</b></div>' +
           '<div class="tb-mini-bar is-blue"><i style="width:' + linkPct + '%"></i></div>' +
@@ -3574,14 +3609,14 @@ function renderInspectorRotations(slotsMap) {
   '</div>';
 
   if (!hasAny) {
-    return toggleBtn + '<div class="synergy-empty">Add units to the 3×3 board to preview all 6 rotation turn combinations.</div>';
+    return toggleBtn + '<div class="synergy-empty">Fill some slots to see all six turn line-ups.</div>';
   }
 
   return toggleBtn + '<div class="tb-rot-list">' + turns.map(function (turn) {
     var rotTone = turn.rotation === 'ROTATION 1' ? 'is-rot1' : 'is-rot2';
     var u0 = turn.slots[0], u1 = turn.slots[1], u2 = turn.slots[2];
     return '<div class="tb-rot-card">' +
-      '<div class="tb-rot-head"><span class="' + rotTone + '">' + esc(turn.rotation) + '</span><span class="tb-rot-floater">' + esc(turn.floaterLabel) + '</span></div>' +
+      '<div class="tb-rot-head"><span class="' + rotTone + '">' + esc(turn.rotation === 'ROTATION 1' ? 'Rotation 1' : 'Rotation 2') + '</span><span class="tb-rot-floater">' + esc(turn.floaterLabel.replace('FLOATER', 'Floater')) + '</span></div>' +
       '<div class="tb-rot-row">' +
         miniRotationUnitHtml(u0) +
         miniBridgeHtml(turn.pair12, (u0 ? u0.name : 'Slot 1') + ' ↔ ' + (u1 ? u1.name : 'Slot 2')) +
@@ -3596,7 +3631,7 @@ function renderInspectorRotations(slotsMap) {
 function renderInspectorLinks(slotsMap) {
   var ordered = [slotsMap.r1s1, slotsMap.r1s2, slotsMap.f1, slotsMap.f2, slotsMap.r2s1, slotsMap.r2s2, slotsMap.f3].filter(Boolean);
   if (!ordered.length) {
-    return '<div class="synergy-empty">Add units to inspect shared Link Skills across your squad.</div>';
+    return '<div class="synergy-empty">Fill some slots to see which links they share.</div>';
   }
   var groups = {};
   ordered.forEach(function (u) {
@@ -3616,7 +3651,7 @@ function renderInspectorLinks(slotsMap) {
     .sort(function (a, b) { return (b.units.length - a.units.length) || a.name.localeCompare(b.name); });
 
   if (!activeList.length) {
-    return '<div class="synergy-empty">No Link Skills are shared by 2 or more units on this team yet.</div>';
+    return '<div class="synergy-empty">No two cards on this team share a link skill.</div>';
   }
 
   return '<div class="tb-group-list">' + activeList.map(function (g) {
@@ -3644,7 +3679,7 @@ function renderInspectorLinks(slotsMap) {
 function renderInspectorCategories(slotsMap) {
   var ordered = [slotsMap.r1s1, slotsMap.r1s2, slotsMap.f1, slotsMap.f2, slotsMap.r2s1, slotsMap.r2s2, slotsMap.f3].filter(Boolean);
   if (!ordered.length) {
-    return '<div class="synergy-empty">Add units to inspect shared Category overlap across your team.</div>';
+    return '<div class="synergy-empty">Fill some slots to see which categories they share.</div>';
   }
   var groups = {};
   ordered.forEach(function (u) {
@@ -3663,7 +3698,7 @@ function renderInspectorCategories(slotsMap) {
     .sort(function (a, b) { return (b.units.length - a.units.length) || a.name.localeCompare(b.name); });
 
   if (!list.length) {
-    return '<div class="synergy-empty">No Category tags found on the current team cards.</div>';
+    return '<div class="synergy-empty">These cards have no category data yet. Load the card catalog from the Box page.</div>';
   }
 
   return '<div class="tb-group-list">' + list.map(function (g) {
@@ -3720,16 +3755,16 @@ function openSlotPickerModal(slotKey) {
 
   var bodyHtml = '<div class="tb-picker-modal">' +
     (partner
-      ? '<div class="tb-picker-partner">' + art(partner, 'tb-picker-partner-art') + '<div><small>LINK PARTNER PREVIEW</small><b>' + esc(partner.name) + '</b></div><span class="tb-picker-partner-note">Units sorted by shared links</span></div>'
+      ? '<div class="tb-picker-partner">' + art(partner, 'tb-picker-partner-art') + '<div><b>Sorted by links shared with ' + esc(partner.name) + '</b></div></div>'
       : '') +
     '<div class="tb-picker-controls">' +
-      '<input id="tb-modal-picker-search" type="search" placeholder="' + (isStandardFriend ? 'Search your box or catalog…' : 'Search your Character Box…') + '" aria-label="Search units">' +
+      '<input id="tb-modal-picker-search" type="search" placeholder="' + (isStandardFriend ? 'Search your box and the catalog' : 'Search your box') + '" aria-label="Search units">' +
       '<select id="tb-modal-picker-type" aria-label="Filter by type"><option value="">All types</option><option>AGL</option><option>TEQ</option><option>INT</option><option>STR</option><option>PHY</option></select>' +
       '<select id="tb-modal-picker-cat" aria-label="Filter by category"><option value="">Any category</option>' + allCats.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') + '</select>' +
     '</div>' +
     (isStandardFriend
-      ? '<div class="tb-picker-scope-row"><button type="button" class="filter-chip active" data-picker-scope="all">Box + Catalog</button><button type="button" class="filter-chip" data-picker-scope="box">Your Box Only</button></div>'
-      : '<div class="tb-picker-scope-row"><button type="button" class="filter-chip" id="tb-picker-leaders-only">Has Leader Skill</button><span class="tb-picker-count tabular" id="tb-modal-picker-count"></span></div>') +
+      ? '<div class="tb-picker-scope-row"><button type="button" class="filter-chip active" data-picker-scope="all">Box and catalog</button><button type="button" class="filter-chip" data-picker-scope="box">My box only</button></div>'
+      : '<div class="tb-picker-scope-row"><button type="button" class="filter-chip" id="tb-picker-leaders-only">Has a leader skill</button><span class="tb-picker-count tabular" id="tb-modal-picker-count"></span></div>') +
     '<div class="tb-picker-results" id="tb-modal-picker-list"></div>' +
     '<div class="modal-actions">' +
       (slotIdByKey(kStr) ? '<button type="button" class="btn btn-quiet" id="tb-modal-clear-slot">Clear slot</button>' : '') +
@@ -3737,7 +3772,7 @@ function openSlotPickerModal(slotKey) {
     '</div>' +
   '</div>';
 
-  showModal(meta.title, 'TEAM BUILDER / SLOT SELECTOR', bodyHtml, true);
+  showModal(meta.title, '', bodyHtml, true);
 
   function paint() {
     var listEl = $('#tb-modal-picker-list');
@@ -3794,16 +3829,16 @@ function openSlotPickerModal(slotKey) {
       if (partner && cid !== String(partner.id) && typeof computePairSynergy === 'function') {
         var syn = computePairSynergy(c, partner);
         var synCls = syn.totalLinks >= 4 ? 'is-high' : (syn.totalLinks >= 2 ? 'is-mid' : '');
-        synHtml = '<span class="picker-link-badge tabular ' + synCls + '" title="' + syn.totalLinks + ' shared links with ' + esc(partner.name) + '">' + syn.totalLinks + 'L</span>';
+        synHtml = '<span class="picker-link-badge tabular ' + synCls + '" title="' + syn.totalLinks + ' shared links with ' + esc(partner.name) + '">' + syn.totalLinks + (syn.totalLinks === 1 ? ' link' : ' links') + '</span>';
       }
       var statusLabel = isCurrent ? 'Current' : (inOtherSlot ? 'In team' : 'Select');
       return '<button type="button" class="search-result picker-unit' + (isCurrent ? ' is-current' : '') + (inOtherSlot ? ' in-team' : '') + '" data-pick-card="' + esc(cid) + '"' + (inOtherSlot ? ' disabled' : '') + '>' +
         art(c, 'picker-thumb') +
-        '<span class="picker-copy"><b>' + esc(c.name) + '</b><small>' + esc(c.title || '') + ' · ' + esc(c.rarity || 'UR') + ' ' + esc(c.type || '') + (c.cost ? ' · Cost ' + c.cost : '') + '</small></span>' +
+        '<span class="picker-copy"><b>' + esc(c.name) + '</b><small>' + esc(c.title || '') + ' · ' + esc(c.rarity || 'UR') + ' ' + esc(c.type || '') + (c.cost ? ' · cost ' + c.cost : '') + '</small></span>' +
         synHtml +
         '<span class="picker-plus">' + statusLabel + '</span>' +
       '</button>';
-    }).join('') || '<div class="synergy-empty">' + (state.box.length ? 'No matching units found.' : 'Your Character Box is empty. Add characters in Character Box first.') + '</div>';
+    }).join('') || '<div class="synergy-empty">' + (state.box.length ? 'No cards match.' : 'Your box is empty. Add cards on the Box page first.') + '</div>';
 
     $$('[data-pick-card]', listEl).forEach(function (btn) {
       btn.onclick = function () {
@@ -3815,7 +3850,7 @@ function openSlotPickerModal(slotKey) {
         renderTeam();
         renderBox();
         closeModal();
-        toast('Unit assigned to ' + meta.label + '.', 'ok');
+        toast((cardFromState(cid) || {}).name + ' placed in ' + meta.label.toLowerCase() + '.', 'ok');
       };
     });
   }
@@ -3868,7 +3903,7 @@ function openSupportMemoryModal() {
 
   var bodyHtml = '<div class="tb-memory-modal">' +
     '<div class="tb-picker-controls">' +
-      '<input id="tb-mem-search" type="search" placeholder="Search Support Memories or categories…">' +
+      '<input id="tb-mem-search" type="search" placeholder="Search memories or categories">' +
       '<div class="tb-film-filters">' +
         '<button type="button" class="filter-chip active" data-film-filter="">All</button>' +
         '<button type="button" class="filter-chip" data-film-filter="yellow">Yellow</button>' +
@@ -3879,22 +3914,22 @@ function openSupportMemoryModal() {
       '</div>' +
     '</div>' +
     '<div class="tb-mem-list" id="tb-mem-list"></div>' +
-    '<details class="tb-custom-mem-details"><summary>+ Create custom Support Memory</summary>' +
+    '<details class="tb-custom-mem-details"><summary>Add your own memory</summary>' +
       '<div class="tb-custom-mem-form">' +
         '<input id="tb-cm-name" placeholder="Memory name (e.g. Father-Son Kamehameha)">' +
         '<select id="tb-cm-film"><option value="yellow">Yellow Film</option><option value="red">Red Film</option><option value="blue">Blue Film</option><option value="green">Green Film</option><option value="orange">Orange Film</option></select>' +
         '<input id="tb-cm-cost" type="number" min="50" max="500" value="150" placeholder="Film cost">' +
         '<input id="tb-cm-effect" placeholder="Effect text (e.g. Allies ATK & DEF +15% for 2 turns)">' +
-        '<button type="button" class="btn btn-primary" id="tb-cm-save">Equip custom memory</button>' +
+        '<button type="button" class="btn btn-primary" id="tb-cm-save">Equip</button>' +
       '</div>' +
     '</details>' +
     '<div class="modal-actions">' +
-      (state.supportMemory ? '<button type="button" class="btn btn-quiet" id="tb-mem-clear">Clear Support Memory</button>' : '') +
+      (state.supportMemory ? '<button type="button" class="btn btn-quiet" id="tb-mem-clear">Remove memory</button>' : '') +
       '<button type="button" class="btn btn-quiet" data-close>Close</button>' +
     '</div>' +
   '</div>';
 
-  showModal('Choose Support Memory', 'TEAM BUILDER / SUPPORT MEMORY', bodyHtml, true);
+  showModal('Choose Support Memory', '', bodyHtml, true);
 
   function paint() {
     var listEl = $('#tb-mem-list');
@@ -3908,12 +3943,12 @@ function openSupportMemoryModal() {
     listEl.innerHTML = shown.map(function (m) {
       var active = state.supportMemory && state.supportMemory.id === m.id;
       return '<button type="button" class="tb-mem-option film-' + esc(m.filmColor) + (active ? ' active' : '') + '" data-choose-mem="' + esc(m.id) + '">' +
-        '<div class="tb-mem-opt-head"><span class="tb-film-tag film-' + esc(m.filmColor) + '">' + esc(String(m.filmColor).toUpperCase()) + ' FILM</span><span class="tb-film-cost tabular">' + esc(m.filmCost) + ' Film</span></div>' +
+        '<div class="tb-mem-opt-head"><span class="tb-film-tag film-' + esc(m.filmColor) + '">' + esc(m.filmColor) + ' film</span><span class="tb-film-cost tabular">' + 'Cost ' + esc(m.filmCost) + '</span></div>' +
         '<b>' + esc(m.name) + '</b>' +
         '<small class="tb-mem-cond">' + esc(m.condition) + '</small>' +
         '<p>' + esc(m.effect) + '</p>' +
       '</button>';
-    }).join('') || '<div class="synergy-empty">No matching Support Memories found. Try creating a custom entry below.</div>';
+    }).join('') || '<div class="synergy-empty">No memories match. You can add your own below.</div>';
 
     $$('[data-choose-mem]', listEl).forEach(function (btn) {
       btn.onclick = function () {
@@ -3923,7 +3958,7 @@ function openSupportMemoryModal() {
         save();
         renderTeam();
         closeModal();
-        toast('Equipped Support Memory: ' + chosen.name, 'ok');
+        toast(chosen.name + ' equipped.', 'ok');
       };
     });
   }
@@ -3953,7 +3988,7 @@ function openSupportMemoryModal() {
       save();
       renderTeam();
       closeModal();
-      toast('Equipped custom Support Memory.', 'ok');
+      toast(name + ' equipped.', 'ok');
     };
   }
   if ($('#tb-mem-clear')) {
@@ -3971,11 +4006,11 @@ function openMyTeamsModal() {
   function buildHtml() {
     var saved = Array.isArray(state.savedTeams) ? state.savedTeams : [];
     if (!saved.length) {
-      return '<div class="synergy-empty">No saved teams yet. Build your squad on the 3×3 board and click <b>Save</b>.</div>' +
+      return '<div class="synergy-empty">No saved teams yet. Fill the board, then press Save.</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-quiet" data-close>Close</button></div>';
     }
     var rows = saved.map(function (t, idx) {
-      var modeLabel = t.teamMode === 'clash' ? 'ULTIMATE CLASH' : 'STANDARD';
+      var modeLabel = t.teamMode === 'clash' ? 'Ultimate Clash' : 'Standard';
       var ids = (t.team || []).slice(0, 6);
       var secondId = t.teamMode === 'clash' ? t.subLeader : t.friend;
       var portraitIds = [ids[0], ids[1], ids[4], ids[5], secondId, ids[2], ids[3]];
@@ -4000,7 +4035,7 @@ function openMyTeamsModal() {
   }
 
   function paint() {
-    showModal('My Saved Teams', 'TEAM BUILDER / SAVED FORMATIONS', buildHtml(), true);
+    showModal('Saved teams', '', buildHtml(), true);
     var root = $('#modal-root');
     $$('[data-modal-load-team]', root).forEach(function (btn) {
       btn.onclick = function () {
@@ -4035,8 +4070,10 @@ function openMyTeamsModal() {
     });
     $$('[data-modal-del-team]', root).forEach(function (btn) {
       btn.onclick = function () {
-        state.savedTeams.splice(Number(btn.dataset.modalDelTeam), 1);
-        save();
+        var idx = Number(btn.dataset.modalDelTeam);
+        withUndo('Deleted ' + (state.savedTeams[idx].name || 'team') + '.', function () {
+          state.savedTeams.splice(idx, 1);
+        });
         renderSavedTeams();
         paint();
       };
@@ -4049,7 +4086,7 @@ function renderSavedTeams() {
   var btn = $('#team-my-teams');
   var saved = Array.isArray(state.savedTeams) ? state.savedTeams : [];
   if (btn) {
-    btn.textContent = saved.length ? 'My Teams (' + saved.length + ')' : 'My Teams';
+    btn.textContent = saved.length ? 'Saved teams (' + saved.length + ')' : 'Saved teams';
   }
 }
 
@@ -4078,9 +4115,9 @@ function renderTeam() {
       '<div class="tb-link-tooltip" id="tb-link-tooltip" hidden></div>' +
       '<div class="tb-grid-stage">' +
         '<div class="tb-lane-rails" aria-hidden="true">' +
-          '<div class="tb-rail-label rot1">ROTATION 1</div>' +
+          '<div class="tb-rail-label rot1">Rotation 1</div>' +
           '<div class="tb-rail-spacer"></div>' +
-          '<div class="tb-rail-label rot2">ROTATION 2</div>' +
+          '<div class="tb-rail-label rot2">Rotation 2</div>' +
         '</div>' +
         '<div class="tb-board-3x3">' +
           slotTileHtml('0', slotsMap.r1s1, leader, secondLead) +
@@ -4088,10 +4125,7 @@ function renderTeam() {
           slotTileHtml('4', slotsMap.f1, leader, secondLead) +
           supportMemoryTileHtml() +
           '<div class="tb-center-emblem" aria-hidden="true">' +
-            '<div class="tb-emblem-mark">' +
-              '<span class="tb-emblem-main">SENZU</span>' +
-              '<span class="tb-emblem-sub">COMMAND DECK</span>' +
-            '</div>' +
+            '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46"/><circle cx="50" cy="50" r="30"/><path d="M4 50h92M50 4v92"/><path class="tb-emblem-you" d="M50 41l8 16H42z"/></svg>' +
           '</div>' +
           slotTileHtml('5', slotsMap.f2, leader, secondLead) +
           slotTileHtml('lead2', slotsMap.r2s1, leader, secondLead) +
@@ -4099,7 +4133,7 @@ function renderTeam() {
           slotTileHtml('3', slotsMap.f3, leader, secondLead) +
         '</div>' +
         '<div class="tb-floater-rail" aria-hidden="true">' +
-          '<div class="tb-rail-label floaters">FLOATERS</div>' +
+          '<div class="tb-rail-label floaters">Floaters</div>' +
         '</div>' +
       '</div>';
 
@@ -4201,7 +4235,7 @@ var result=liveCandidates(text), found=result.candidates;
 if(!found.length){
   if(stage)stage.classList.add('scan-miss');
 if(readout)readout.textContent='NO LOCK  /  TRY A DETAIL SCREEN';
-target.innerHTML='<div class="live-scan-empty">No clear card names found in this frame. The box grid often shows artwork without names;open a character detail screen and capture again.</div>';
+target.innerHTML='<div class="live-scan-empty">No card names in this frame. The box grid shows art only, so open a card page in the game and capture again.</div>';
 return;
 }
 if(stage)stage.classList.add('scan-lock');
@@ -4209,7 +4243,7 @@ if(readout)readout.textContent='LOCK ACQUIRED  /  REVIEW THE MATCHES';
 var details=result.candidates.length===1&&(result.level||result.sa)?'<small class="live-scan-stats">Visible values: '+(result.level?'Level '+result.level:'')+(result.level&&result.sa?' · ':'')+(result.sa?'SA '+result.sa:'')+'</small>':'';
 target.innerHTML='<div class="live-scan-detected"><div class="live-scan-detected-head"><b>'+found.length+' likely character match'+(found.length===1?'':'es')+'</b><small>Compare the preview, then confirm</small></div>'+found.map(function(item){
   var c=item.card,owned=Boolean(ownedById(c.id));
-return '<label class="live-scan-row"><input type="checkbox" data-live-id="'+esc(c.id)+'"><span class="scout-card-art">'+art(c,'scout-thumb')+'</span><span><b>'+esc(c.name)+'</b><small>'+esc(c.title||'')+' · '+Math.round(item.score*100)+'% text match'+(owned?' · already owned':'')+'</small></span><i>'+(owned?'UPDATE':'ADD')+'</i></label>';
+return '<label class="live-scan-row"><input type="checkbox" data-live-id="'+esc(c.id)+'"><span class="scout-card-art">'+art(c,'scout-thumb')+'</span><span><b>'+esc(c.name)+'</b><small>'+esc(c.title||'')+' · '+Math.round(item.score*100)+'% text match'+(owned?' · already owned':'')+'</small></span><i>'+(owned?'Update':'Add')+'</i></label>';
 }).join('')+details+'<button class="btn btn-primary live-scan-apply" id="live-scan-apply" disabled>Confirm selected characters</button></div>';
 var apply=$('#live-scan-apply');
 $$('input[data-live-id]','#live-scan-results').forEach(function(input){
@@ -4475,6 +4509,9 @@ while(state.team.length<6)state.team.push(null);
 }
 if(data.teamName)state.teamName=data.teamName;
 state.friend=data.friend||null;
+state.subLeader=data.subLeader?String(data.subLeader):null;
+state.teamMode=data.teamMode==='clash'?'clash':'standard';
+state.supportMemory=data.supportMemory&&data.supportMemory.name?data.supportMemory:null;
 if(Array.isArray(data.savedTeams))state.savedTeams=data.savedTeams;
 if(data.resources&&typeof data.resources==='object')state.resources=data.resources;
 save();
@@ -4540,17 +4577,17 @@ return {
   added:added,extras:extras,unmatched:unmatched,partial:partial};
 }
 function openImport() {
-  showModal('Bring in your box','IMPORT / REVIEW', '<div class="import-drop" id="import-drop"><div><span>⇧</span><b>Drop a JSON or CSV backup here</b><small>or choose a file from this device</small><div style="margin-top:11px"><label class="btn btn-quiet file-picker-label" for="import-file">Choose file</label></div></div></div><div class="import-options"><div class="import-option"><b>Screenshot OCR + icon scan</b><p>Reads names when visible. If text cannot identify cards, it compares card tiles against images indexed from DOKKAN.FYI. On the FYI list, choose “Index visible cards”;shift-click an individual + to index only one.</p><label class="text-btn file-picker-label" for="image-file">Choose screenshots ↗</label></div></div><div class="import-note"><b>Privacy:</b> Screenshots are processed locally. Icon scan needs FYI references first and asks you to confirm matches before adding cards.</div><div id="import-preview"></div><div class="modal-actions"><button class="btn btn-quiet" data-close>Cancel</button><button class="btn btn-primary" id="confirm-import" disabled>Import matched cards</button></div>');
+  showModal('Bring in your box','', '<div class="import-drop" id="import-drop">'+icon('upload')+'<div><b>Drop a backup file here</b><small>JSON or CSV</small></div><label class="btn btn-primary file-picker-label" for="import-file" tabindex="0">Choose file</label></div><div class="import-options"><div class="import-option"><b>From screenshots</b><p>Reads any card names it can see, then compares the art with the card pictures you have indexed. You confirm every match.</p><label class="text-btn file-picker-label" for="image-file" tabindex="0">Choose screenshots</label></div></div><div class="import-note"><b>Privacy:</b> Screenshots are processed locally. Nothing is uploaded.</div><div id="import-preview"></div><div class="modal-actions"><button class="btn btn-quiet" data-close>Cancel</button><button class="btn btn-primary" id="confirm-import" disabled>Import matched cards</button></div>');
 var scanPanel=document.createElement('section');
 scanPanel.className='live-scan-panel';
-scanPanel.innerHTML='<div class="live-scan-heading"><div><span class="section-kicker">LIVE SCREEN ANALYZER</span><b>Scan the mirrored game</b><p>Share a phone mirror window;Senzu checks frames every few seconds for visible character names and progress text. Load the card catalog first for the best matches.</p></div><span class="live-scan-badge">LOCAL OCR</span></div><div class="live-scan-controls"><button class="text-btn" id="live-scan-start">Share mirror window</button><button class="text-btn hidden" id="live-scan-stop">Stop live scan</button><span id="live-scan-status">Waiting for screen selection. Choose your phone mirror window in the browser prompt.</span></div><div id="live-scan-results"></div>';
-scanPanel.querySelector('.live-scan-heading p').textContent='Share the MirrorSim or Senzu Android Mirror window, then click Capture & Scan when you are ready. Load the card catalog first for the best matches.';
+scanPanel.innerHTML='<div class="live-scan-heading"><div><b>From your phone screen</b><p></p></div></div><div class="live-scan-controls"><button class="text-btn" id="live-scan-start">Share mirror window</button><button class="text-btn hidden" id="live-scan-stop">Stop live scan</button><span id="live-scan-status"></span></div><div id="live-scan-results"></div>';
+scanPanel.querySelector('.live-scan-heading p').textContent='Mirror your phone to this computer, share that window, then capture a card page. Load the card catalog first so names can be matched.';
 $('#import-preview').before(scanPanel);
 var captureButton=document.createElement('button');
 captureButton.type='button';
 captureButton.id='live-scan-capture';
 captureButton.className='text-btn hidden';
-captureButton.textContent='Capture & Scan Now';
+captureButton.textContent='Capture and read';
 $('#live-scan-stop').after(captureButton);
 captureButton.onclick=function(){
   if(liveScanSession)scanLiveFrame(liveScanSession);
@@ -4558,10 +4595,10 @@ captureButton.onclick=function(){
 var stage=document.createElement('div');
 stage.id='live-scan-stage';
 stage.className='live-scan-stage hidden';
-stage.innerHTML='<canvas id="live-scan-preview" aria-label="Captured MirrorSim frame preview"></canvas><div class="scouter-overlay"><i class="scouter-corner top-left"></i><i class="scouter-corner top-right"></i><i class="scouter-corner bottom-left"></i><i class="scouter-corner bottom-right"></i><div class="scouter-reticle"><span class="scouter-sweep"></span><b>✦</b></div><div class="scouter-readout" id="scouter-readout">SCOUTER STANDBY</div><div class="scouter-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>';
+stage.innerHTML='<canvas id="live-scan-preview" aria-label="Captured MirrorSim frame preview"></canvas><div class="scouter-overlay"><i class="scouter-corner top-left"></i><i class="scouter-corner top-right"></i><i class="scouter-corner bottom-left"></i><i class="scouter-corner bottom-right"></i><div class="scouter-reticle"><span class="scouter-sweep"></span></div><div class="scouter-readout" id="scouter-readout">Ready</div><div class="scouter-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>';
 $('#live-scan-results').before(stage);
 var privacy=$('.import-note');
-if(privacy)privacy.innerHTML='<b>Privacy:</b> The browser asks before opening a screenshot. OCR and image matching run in this browser;screenshots are not uploaded.';
+if(privacy)privacy.innerHTML='Screenshots are read in this browser and never uploaded.';
 var file=$('#import-file'), images=$('#image-file');
 $('#live-scan-start').onclick=startLiveScan;
 $('#live-scan-stop').onclick=function(){
@@ -4648,15 +4685,16 @@ if(raw.id||raw.cardId||raw.card_id||raw.cardID||raw.name||raw.title||raw.subtitl
 });
 importPreview={
   data:data};
-$('#import-preview').innerHTML='<div class="import-preview">'+esc(file.name)+' · '+arr.length+' rows · '+matches+' catalog matches'+(identified>matches?' · '+(identified-matches)+' will be added as partial records':'')+(state.catalog.length?'':' · load catalog first for automatic card matching')+'</div>';
+var isBackup=data.format==="senzu-ledger";
+$('#import-preview').innerHTML='<div class="import-preview">'+esc(file.name)+': '+(isBackup?identified+' cards, with teams and materials.':arr.length+' rows, '+matches+' found in the catalog'+(identified>matches?', '+(identified-matches)+' added with only what the file says':'')+'.'+(state.catalog.length?'':' Load the card catalog first to fill in the rest.'))+'</div>';
 $('#confirm-import').disabled=arr.length===0;
-$('#confirm-import').textContent='Import '+identified+' identified cards';
+$('#confirm-import').textContent='Import '+identified+(identified===1?' card':' cards');
 } catch(e) {
   toast('Could not read this backup: '+e.message,'error');
 }
   }
 function showUnmatched(items) {
-  showModal('A few cards need kit data','IMPORT REPORT', '<p class="lede">These cards were added to your box, but did not match the current catalog. Their imported names and IDs are saved;open each card to edit it or load a fuller card record later.</p><div class="import-preview">'+items.slice(0,50).map(esc).join('\n')+(items.length>50?'\n… and '+(items.length-50)+' more':'')+'</div><div class="modal-actions"><button class="btn btn-primary" data-close>Done</button></div>');
+  showModal('A few cards need kit data','', '<p class="lede">They are in your box, but the catalog has no match for them. Open a card to fill it in yourself.</p><div class="import-preview">'+items.slice(0,50).map(esc).join('\n')+(items.length>50?'\n… and '+(items.length-50)+' more':'')+'</div><div class="modal-actions"><button class="btn btn-primary" data-close>Done</button></div>');
 $('[data-close]').onclick=closeModal;
 }
 function imageHash(img, sx, sy, sw, sh, canvas, ctx) {
@@ -4765,7 +4803,7 @@ return Object.keys(bestById).map(function(k){
 function renderVisualImport(matches,ocrText,ocrLineCount){
   var root=$('#import-preview');
 if(!matches.length){
-  root.innerHTML='<div class="import-preview">'+(ocrLineCount?'OCR read '+ocrLineCount+' text lines. ':'')+'No icon match was strong enough. For image matching, Shift+click the orange + on DOKKAN.FYI cards first to build the reference set;crop a single card tile if a full box image has too many UI overlays.</div>';
+  root.innerHTML='<div class="import-preview">'+(ocrLineCount?'OCR read '+ocrLineCount+' text lines. ':'')+'No icon match was strong enough. Try a screenshot of one card page, where its name is visible.</div>';
 importPreview=null;
 $('#confirm-import').disabled=true;
 $('#confirm-import').textContent='No matches to import';
@@ -4773,8 +4811,8 @@ return;
 }
     importPreview={
   visual:matches};
-root.innerHTML='<div class="import-preview">Found '+matches.length+' possible text or image match(es). Review each suggestion;image scores are approximate.</div>'+matches.map(function(m){
-  return '<label class="live-scan-row"><input type="checkbox" data-visual-id="'+esc(m.card.id)+'"><span class="scout-card-art">'+art(m.card,'scout-thumb')+'</span><span><b>'+esc(m.card.name)+'</b><small>'+esc(m.card.title||'')+' · '+Math.round(m.score*100)+'% '+esc(m.method||'image')+' match'+(ownedById(m.card.id)?' · already in box':'')+'</small></span><i>REVIEW</i></label>';
+root.innerHTML='<div class="import-preview">'+matches.length+(matches.length===1?' possible match':' possible matches')+'. Tick the ones that are right.</div>'+matches.map(function(m){
+  return '<label class="live-scan-row"><input type="checkbox" data-visual-id="'+esc(m.card.id)+'"><span class="scout-card-art">'+art(m.card,'scout-thumb')+'</span><span><b>'+esc(m.card.name)+'</b><small>'+esc(m.card.title||'')+' · '+Math.round(m.score*100)+'% '+esc(m.method||'image')+' match'+(ownedById(m.card.id)?' · already in box':'')+'</small></span></label>';
 }).join('');
 $$('#import-preview input[data-visual-id]').forEach(function(input){
   input.onchange=function(){
@@ -4993,6 +5031,8 @@ async function collectClientPortableManifest() {
     if (assetPaths.indexOf(p) < 0) assetPaths.push(p);
   });
 
+  cssChunks.join('').replace(/url\("?\.\.\/(assets\/[^")]+)/g, function (_, p) { if (assetPaths.indexOf(p) < 0) assetPaths.push(p); });
+
   var assets = {};
   await Promise.all(assetPaths.map(function (rel) {
     return fetchAsDataUrl(rel).then(function (dataUrl) {
@@ -5000,13 +5040,15 @@ async function collectClientPortableManifest() {
     }).catch(function () {});
   }));
 
-  var headTmp = document.head.cloneNode(true);
+  // Parsed from the source page, not cloned from the live one: the live page holds the user's own data.
+  var page = new DOMParser().parseFromString(await fetch('index.html', { cache: 'no-store' }).then(function (r) {
+    if (!r.ok) throw new Error('Could not load the app page for portable export.');
+    return r.text();
+  }), 'text/html');
+  var headTmp = page.head;
   Array.prototype.slice.call(headTmp.querySelectorAll('link[rel="stylesheet"],script[src*="@vite"]')).forEach(function (el) { el.remove(); });
-  var bodyTmp = document.body.cloneNode(true);
+  var bodyTmp = page.body;
   Array.prototype.slice.call(bodyTmp.querySelectorAll('script')).forEach(function (el) { el.remove(); });
-  var mRoot = bodyTmp.querySelector('#modal-root'); if (mRoot) mRoot.innerHTML = '';
-  var tStack = bodyTmp.querySelector('#toast-stack'); if (tStack) tStack.innerHTML = '';
-  var cGrid = bodyTmp.querySelector('#card-grid'); if (cGrid) cGrid.innerHTML = '';
 
   return {
     headMetaHtml: headTmp.innerHTML,
@@ -5019,30 +5061,30 @@ async function collectClientPortableManifest() {
 
 function openExport() {
   var portableMode = 'clean';
-  var html = '<p class="lede">Save a backup of your box or generate a self-contained portable file anyone can open in a browser.</p>' +
+  var html = '<p class="lede">Your box lives only in this browser. A backup is the one copy that survives clearing browser data.</p>' +
     '<div class="import-options">' +
-      '<div class="import-option"><b>JSON backup</b><p>Best for restoring your box, teams, and materials.</p><button class="text-btn" id="export-json">Download JSON backup ↘</button></div>' +
-      '<div class="import-option"><b>CSV box list</b><p>Easy to inspect or edit in a spreadsheet.</p><button class="text-btn" id="export-csv">Download CSV ↘</button></div>' +
+      '<div class="import-option"><b>Full backup</b><p>Everything: cards, progress, teams and materials. Use this to move to another browser or PC.</p><button class="btn btn-primary" id="export-json">Download backup</button></div>' +
+      '<div class="import-option"><b>Spreadsheet</b><p>One row per card, for Excel or Sheets. Does not include teams.</p><button class="btn btn-quiet" id="export-csv">Download CSV</button></div>' +
     '</div>' +
     '<div class="portable-share-panel">' +
-      '<div class="portable-share-head"><div><span class="section-kicker">SINGLE-FILE SHAREABLE APP</span><h3>Export Portable HTML App</h3></div><span id="portable-summary-meta" class="portable-summary-meta"></span></div>' +
-      '<p class="portable-share-desc">Bundles the live Senzu Ledger app, icons, and styles into one standalone <code>.html</code> file that stays synced with your latest updates.</p>' +
+      '<div class="portable-share-head"><div><h3>Give the app to a friend</h3></div><span id="portable-summary-meta" class="portable-summary-meta"></span></div>' +
+      '<p class="portable-share-desc">One <code>.html</code> file with the whole app inside. It opens in any browser, no install.</p>' +
       '<div class="portable-controls-row">' +
         '<div class="portable-mode-group" role="group" aria-label="Included personal data">' +
-          '<button type="button" class="filter-chip active" data-portable-mode="clean" aria-pressed="true">Clean App (for friends)</button>' +
-          '<button type="button" class="filter-chip" data-portable-mode="box" aria-pressed="false">Include My Box &amp; Teams</button>' +
+          '<button type="button" class="filter-chip active" data-portable-mode="clean" aria-pressed="true">Empty app</button>' +
+          '<button type="button" class="filter-chip" data-portable-mode="box" aria-pressed="false">With my box and teams</button>' +
         '</div>' +
-        '<label class="portable-catalog-check"><input type="checkbox" id="portable-bundle-catalog" checked> <span>Bundle Offline Card Catalog</span></label>' +
+        '<label class="portable-catalog-check"><input type="checkbox" id="portable-bundle-catalog" checked> <span>Include the card catalog</span></label>' +
       '</div>' +
       '<div class="portable-actions-row">' +
-        '<button type="button" class="btn btn-primary" id="export-portable-html">Download Portable App (.html)</button>' +
+        '<button type="button" class="btn btn-primary" id="export-portable-html">Download the app</button>' +
         '<button type="button" class="btn btn-quiet" id="portable-load-catalog" hidden>Load catalog first</button>' +
-        '<span class="portable-exe-hint">Windows EXE: run <code>ai_studio_code.ps1</code> on a project ZIP to build <code>Senzu-Ledger-Shareable.exe</code>.</span>' +
+        '<a class="portable-exe-hint" href="https://github.com/cortinovisleonardo-del/senzu-ledger/releases/latest" target="_blank" rel="noopener noreferrer">Windows app on GitHub</a>' +
       '</div>' +
     '</div>' +
-    '<div class="import-note">' + state.box.length + ' card' + (state.box.length === 1 ? '' : 's') + ' · ' + state.savedTeams.length + ' saved team' + (state.savedTeams.length === 1 ? '' : 's') + ' · ' + state.catalog.length + ' catalog card' + (state.catalog.length === 1 ? '' : 's') + ' loaded locally.</div>';
+    '';
 
-  showModal('Backup & Share App', 'EXPORT / PORTABLE APP', html, true);
+  showModal('Back up and share', '', html, true);
 
   function updatePortableSummary() {
     var includeCat = Boolean($('#portable-bundle-catalog') && $('#portable-bundle-catalog').checked);
@@ -5099,7 +5141,7 @@ function openExport() {
       toast('Portable export failed: ' + (e && e.message ? e.message : 'unknown error'), 'error');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Download Portable App (.html)';
+      btn.textContent = 'Download the app';
     }
   };
 
@@ -5153,7 +5195,7 @@ function addTeamUnit(id) {
   }
   if (activeSlot === null || activeSlot === undefined) activeSlot = state.team.findIndex(function (x) { return !x; });
   if (activeSlot < 0) {
-    toast('Your six team slots are full. Click any slot on the board to replace it.', 'error');
+    toast('All six slots are full. Pick a slot on the Team page to replace it.', 'error');
     return;
   }
   var existingIdx = state.team.indexOf(id);
@@ -5168,7 +5210,7 @@ function addTeamUnit(id) {
   state.team[activeSlot] = id;
   activeSlot = null;
   save(); renderTeam(); renderBox();
-  toast('Placed in team.', 'ok');
+  toast((cardFromState(id) || {}).name + ' added to the team.', 'ok');
 }
 
 function openShare() {
@@ -5181,7 +5223,7 @@ function openShare() {
     supportMemory: state.supportMemory || null
   };
   var url = location.href.split('?')[0] + '?team=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(payload)))));
-  showModal('Share this team', 'TEAM / EXPORT', '<p class="lede">This link contains card IDs, slot order, mode, and Support Memory. It does not include your full box or progress.</p><textarea class="team-share-text" id="share-url" readonly>' + esc(url) + '</textarea><div class="modal-actions"><button class="btn btn-quiet" data-close>Close</button><button class="btn btn-primary" id="copy-share">Copy team link</button></div>');
+  showModal('Share this team', '', '<p class="lede">The link holds this team only, not your box. '+(/^https?:$/.test(location.protocol)&&!/^(127\.|localhost)/.test(location.hostname)?'':'It opens in the copy of Senzu Ledger on this computer, so a friend needs to swap the address for their own.')+'</p><textarea class="team-share-text" id="share-url" readonly>' + esc(url) + '</textarea><div class="modal-actions"><button class="btn btn-quiet" data-close>Close</button><button class="btn btn-primary" id="copy-share">Copy team link</button></div>');
   $('#copy-share').onclick = function () {
     navigator.clipboard.writeText($('#share-url').value).then(function () {
       toast('Team link copied.', 'ok');
@@ -5202,7 +5244,7 @@ function openFriendPicker() {
 
 function saveTeam() {
   if (!state.team.some(Boolean) && !state.friend && !state.subLeader) {
-    toast('Add at least one unit before saving a team.', 'error');
+    toast('Add at least one card before saving.', 'error');
     return;
   }
   var build = {
@@ -5217,7 +5259,7 @@ function saveTeam() {
   state.savedTeams.push(build);
   save();
   if (typeof renderSavedTeams === 'function') renderSavedTeams();
-  toast('Team saved to My Teams.', 'ok');
+  toast('Team saved.', 'ok');
 }
 
 // --- public/js/04a-add-and-catalog.js ---
@@ -5248,7 +5290,7 @@ fyiScanLegacySinglePage=false;
 fyiScanSeenIds={};
 fyiSearchType='';
 fyiSearchRarity='';
-showModal('Add a character','CARD CATALOG', '<div class="fyi-search-note"><span class="fyi-live-dot"></span><span><b>Search all DOKKAN.FYI characters</b><small>Progressively scans every matching page across DOKKAN.FYI and pairs Alternate Art variants automatically.</small></span></div><div class="search-modal-input"><input id="catalog-search-input" placeholder="Search by character name or title..." autocomplete="off"><button class="btn btn-quiet" id="manual-add">Add manually</button></div><div class="catalog-filter-row"><label>TYPE <select id="catalog-type-filter"><option value="">Any type</option><option>AGL</option><option>TEQ</option><option>INT</option><option>STR</option><option>PHY</option></select></label><label>RARITY <select id="catalog-rarity-filter"><option value="">Any rarity</option><option>LR</option><option>UR</option><option>SSR</option><option>SR</option><option>R</option><option>N</option></select></label><span id="fyi-search-status" class="fyi-search-status">Type at least 2 characters to scan the live database.</span><button type="button" class="btn btn-quiet fyi-stop-btn" id="fyi-stop-scan" hidden>Stop scan</button></div><div class="search-results fyi-search-results" id="catalog-results"></div><div class="modal-actions"><button class="text-btn" id="search-load-catalog">Load / refresh offline catalog</button><button class="btn btn-quiet" id="download-latest-catalog">Download latest character list</button></div>',true);
+showModal('Add a card','', '<div class="search-modal-input"><input id="catalog-search-input" placeholder="Name, title, or DOKKAN.FYI card ID" aria-label="Search cards" autocomplete="off"><button class="btn btn-quiet" id="manual-add">Add manually</button></div><div class="catalog-filter-row"><label>Type <select id="catalog-type-filter"><option value="">Any type</option><option>AGL</option><option>TEQ</option><option>INT</option><option>STR</option><option>PHY</option></select></label><label>Rarity <select id="catalog-rarity-filter"><option value="">Any rarity</option><option>LR</option><option>UR</option><option>SSR</option><option>SR</option><option>R</option><option>N</option></select></label><span id="fyi-search-status" class="fyi-search-status"></span><button type="button" class="btn btn-quiet fyi-stop-btn" id="fyi-stop-scan" hidden>Stop scan</button></div><div class="search-results fyi-search-results" id="catalog-results"></div><div class="modal-actions"><button class="text-btn" id="search-load-catalog">Load the offline catalog</button><button class="btn btn-quiet" id="download-latest-catalog">Save the catalog as a file</button></div>',true);
 $('#catalog-search-input').focus();
 $('#catalog-search-input').oninput=function(){
   currentSearch=this.value;
@@ -5867,7 +5909,7 @@ function renderSearchResults(q) {
     }else if(fyiSearchStatus==='ready'){
       if(results.length>0){
         if(fyiScanLegacySinglePage){
-          statusText=results.length+' unit'+(results.length===1?'':'s')+' (stale port-43871 helper running — re-run ai_studio_code.ps1 to restart it, or launch Senzu-Ledger-Shareable.exe)'+(altMerges>0?' · '+altMerges+' alt-art merged':'');
+          statusText=results.length+' unit'+(results.length===1?'':'s')+' (first page only: an old helper is running, so close it and open the latest app)'+(altMerges>0?' · '+altMerges+' alt-art merged':'');
         }else{
           statusText=results.length+' unit'+(results.length===1?'':'s')+' found across '+Math.max(1,fyiScanPage)+' page'+(fyiScanPage===1?'':'s')+(altMerges>0?' · '+altMerges+' alt-art merged':'')+(fyiScanHasMore?' · more available':'');
         }
@@ -5876,26 +5918,26 @@ function renderSearchResults(q) {
       }
     }else if(fyiSearchStatus==='offline'){
       statusText=results.length
-        ? results.length+' offline catalog match'+(results.length===1?'':'es')+' · Paste a DOKKAN.FYI URL/ID or run via EXE for live scan'
-        : 'Offline catalog mode · Load catalog below, paste a DOKKAN.FYI card ID/URL, or run via EXE for live scan';
+        ? results.length+' offline catalog match'+(results.length===1?'':'es')+' from the offline catalog'
+        : 'Live search needs the Windows app. Here you can load the offline catalog below, or paste a DOKKAN.FYI card ID.';
     }else if(fyiSearchStatus==='error'){
-      statusText=results.length?results.length+' offline catalog matches found':'Could not reach DOKKAN.FYI right now. Showing offline catalog matches.';
+      statusText=results.length?results.length+' offline catalog matches found':'DOKKAN.FYI did not answer, and the offline catalog has no match.';
     }else{
-      statusText='Type at least 2 characters or paste a DOKKAN.FYI card ID/URL to search.';
+      statusText='Type at least two letters.';
     }
     status.textContent=statusText;
     status.dataset.state=fyiSearchStatus;
   }
   if(!results.length){
-    resultsEl.innerHTML='<div class="fyi-search-empty"><b>'+(fyiSearchStatus==='loading'||fyiSearchStatus==='scanning'?'Scanning DOKKAN.FYI…':'No matching characters yet')+'</b><span>'+(fyiSearchStatus==='error'?'Check your connection and retry.':'Try a shorter name or choose another type / rarity.')+'</span></div>';
+    resultsEl.innerHTML='<div class="fyi-search-empty"><b>'+(fyiSearchStatus==='loading'||fyiSearchStatus==='scanning'?'Searching DOKKAN.FYI…':norm(currentSearch).length<2?'Search for a card you own':'No cards found')+'</b><span>'+(fyiSearchStatus==='error'?'Check your connection and retry.':norm(currentSearch).length<2?'Every match can be added straight to your box.':'Try a shorter name, or another type or rarity.')+'</span></div>';
     return;
   }
   resultsEl.innerHTML=results.map(function(c){
     var owned=ownedById(c.id), skill=c.ezaPassive||c.passive||c.standbySkill||c.activeSkill||c.ezaActiveSkill||c.ezaSuperAttack||c.superAttack||'';
     var animTags=typeof getCardAnimationTags==='function'?getCardAnimationTags(c):[];
-    var altBadgeHtml=(c.altArt&&c.altArt.id)?'<i class="fyi-alt-tag" title="Includes Alternate Art (ID '+esc(c.altArt.id)+')">ALT ART</i>':'';
-    var tagHtml=altBadgeHtml+animTags.map(function(tag){ return '<i>'+esc(tag)+'</i>'; }).join('')+((c.animations||[]).length?'<i>'+c.animations.length+' VIDEOS</i>':'');
-    return '<button class="search-result fyi-search-card" data-catalog-id="'+esc(c.id)+'">'+art(c,'picker-thumb')+'<span class="fyi-result-copy"><b title="'+esc(c.name)+'">'+esc(c.name)+'</b><small>'+esc(c.title||'Character')+' &middot; '+esc(c.rarity)+' '+esc(c.type)+' &middot; '+esc(c.unitClass||'')+' &middot; ID '+esc(c.id)+(c.altArt&&c.altArt.id?' / '+esc(c.altArt.id):'')+'</small>'+(skill?'<span class="fyi-result-preview">'+esc(skill.slice(0,145))+(skill.length>145?'...':'')+'</span>':'')+(tagHtml?'<span class="fyi-result-tags">'+tagHtml+'</span>':'')+'</span><span class="result-add">'+(owned?'Owned &middot; + copy':'&#43; Add')+'</span></button>';
+    var altBadgeHtml=(c.altArt&&c.altArt.id)?'<i class="fyi-alt-tag" title="Includes Alternate Art (ID '+esc(c.altArt.id)+')">Alternate art</i>':'';
+    var tagHtml=altBadgeHtml+animTags.map(function(tag){ return '<i>'+esc(tag)+'</i>'; }).join('')+((c.animations||[]).length?'<i>'+c.animations.length+' videos</i>':'');
+    return '<button class="search-result fyi-search-card" data-catalog-id="'+esc(c.id)+'">'+art(c,'picker-thumb')+'<span class="fyi-result-copy"><b title="'+esc(c.name)+'">'+esc(c.name)+'</b><small>'+esc(c.title||'Character')+' &middot; '+esc(c.rarity)+' '+esc(c.type)+' &middot; '+esc(c.unitClass||'')+' &middot; ID '+esc(c.id)+(c.altArt&&c.altArt.id?' / '+esc(c.altArt.id):'')+'</small>'+(skill?'<span class="fyi-result-preview">'+esc(skill.slice(0,145))+(skill.length>145?'...':'')+'</span>':'')+(tagHtml?'<span class="fyi-result-tags">'+tagHtml+'</span>':'')+'</span><span class="result-add">'+(owned?'Add a copy':'Add')+'</span></button>';
   }).join('');
   $$('[data-catalog-id]').forEach(function(b){
     b.onclick=function(){
@@ -5930,7 +5972,7 @@ if(activeView==='training')renderTraining();
 renderSearchResults(currentSearch);
 }
 function openManualAdd() {
-  showModal('Add a card manually','CUSTOM CARD', '<div class="stat-editor-grid">'+fieldInput('Character name','manualName','','text')+fieldInput('Card title','manualTitle','','text')+fieldSelect('Type','manualType','AGL',[['AGL','AGL'],['TEQ','TEQ'],['INT','INT'],['STR','STR'],['PHY','PHY']])+fieldSelect('Rarity','manualRarity','UR',[['LR','LR'],['UR','UR'],['SSR','SSR'],['SR','SR']])+fieldInput('Max level','manualMaxLevel',120,'number',1,999)+fieldInput('Max SA','manualMaxSA',10,'number',1,99)+'</div><div class="import-note">Manual records stay editable. Add a catalog import later to fill in the full kit and image.</div><div class="modal-actions"><button class="btn btn-primary" id="manual-save">Add to my box</button></div>');
+  showModal('Add a card manually','', '<div class="stat-editor-grid">'+fieldInput('Character name','manualName','','text')+fieldInput('Card title','manualTitle','','text')+fieldSelect('Type','manualType','AGL',[['AGL','AGL'],['TEQ','TEQ'],['INT','INT'],['STR','STR'],['PHY','PHY']])+fieldSelect('Rarity','manualRarity','UR',[['LR','LR'],['UR','UR'],['SSR','SSR'],['SR','SR']])+fieldInput('Max level','manualMaxLevel',120,'number',1,999)+fieldInput('Max SA','manualMaxSA',10,'number',1,99)+'</div><div class="import-note">You can change these later. The card art and kit fill in only for cards the catalog knows.</div><div class="modal-actions"><button class="btn btn-primary" id="manual-save">Add to my box</button></div>');
 $('#manual-save').onclick=function(){
   var root=$('#modal-root'), obj={
   id:'custom-'+Date.now(),name:$('[data-edit="manualName"]',root).value.trim(),title:$('[data-edit="manualTitle"]',root).value,type:$('[data-edit="manualType"]',root).value,rarity:$('[data-edit="manualRarity"]',root).value,maxLevel:Number($('[data-edit="manualMaxLevel"]',root).value),maxSALevel:Number($('[data-edit="manualMaxSA"]',root).value)};
@@ -5989,7 +6031,7 @@ save();
 renderBox();
 renderTeam();
 $('#data-ribbon').hidden=false;
-$('#data-ribbon').innerHTML='<span class="ribbon-icon">✓</span><span><b>'+state.catalog.length.toLocaleString()+' catalog records loaded.</b> This community feed covers UR/LR cards;keep any other records in your imported box. Card images and kits are sourced from the feed.</span><button id="ribbon-dismiss" aria-label="Dismiss">×</button>';
+$('#data-ribbon').innerHTML='<span><b>'+state.catalog.length.toLocaleString()+' cards loaded.</b> Kits and art are filled in for the cards you own. The catalog covers LR and UR only, and is reloaded when you ask for it.</span><button class="icon-btn" id="ribbon-dismiss" aria-label="Dismiss">'+icon('x')+'</button>';
 $('#ribbon-dismiss').onclick=function(){
   state.dismissRibbon=true;
 $('#data-ribbon').hidden=true;
@@ -6004,33 +6046,33 @@ if(downloadAfter)downloadCatalogJson(state.catalog);
 try {
   window.open(liveUrl,'_blank','noopener');
 } catch (_) {}
-        toast('The in-app feed is unavailable. Opened the live character database;use Add manually to enter a new card.','error');
+        toast('The catalog is unavailable, so the DOKKAN.FYI list was opened instead.','error');
 }
 else {
-  toast('Could not load the community catalog: '+(e.message||'network or CORS issue')+'. Import a backup or add cards manually.', 'error');
+  toast('The card catalog did not load ('+(e.message||'network error')+'). Your box is unchanged; try again, or add cards by hand.', 'error');
 }
 if(!fromStartup) $('#data-ribbon').hidden=false;
 } finally {
   catalogLoading=false;
 if(btn){
   btn.disabled=false;
-btn.innerHTML='<span>↻</span> Load card catalog';
+btn.textContent='Load card catalog';
 }
     }
   }
 function removeOwned(id) {
-  state.box=state.box.filter(function(c){
-  return String(c.id)!==String(id);
-});
-state.team=state.team.map(function(x){
-  return String(x)===String(id)?null:x;
-});
-if(String(state.friend)===String(id))state.friend=null;
-save();
-renderBox();
-renderTeam();
-renderTraining();
-toast('Character removed from your box.');
+  var sid=String(id), card=ownedById(sid);
+  if(!card)return;
+  var keep=function(x){ return String(x)===sid?null:x; };
+  withUndo(card.name+' removed from your box.',function(){
+    state.box=state.box.filter(function(c){ return c!==card; });
+    state.team=state.team.map(keep);
+    state.friend=keep(state.friend);
+    state.subLeader=keep(state.subLeader);
+  });
+  renderBox();
+  renderTeam();
+  renderTraining();
 }
 
 // --- public/js/04b-live-intel.js ---
@@ -6068,14 +6110,10 @@ function decodeHtmlEntities(str) {
 
 function showToast(msg, kind) {
   if (typeof toast === 'function') {
-    toast(msg, kind === 'error' ? 'bad' : kind === 'info' ? 'amber' : 'ok');
+    toast(msg, kind === 'error' ? 'error' : kind === 'info' ? 'amber' : 'ok');
   }
 }
 
-function intelFallbackImg() {
-  if (typeof resolveLocalAsset === 'function') return resolveLocalAsset('SenzuPointer.png');
-  return 'SenzuPointer.png';
-}
 
 function createTimeoutFetch(url, options, timeoutMs) {
   var opts = Object.assign({}, options || {});
@@ -6126,23 +6164,33 @@ function playSummonChime(tier) {
 // CACHE & STATE INITIALIZATION
 // --------------------------------------------------------------------------
 
-function loadCachedIntel() {
-  try {
-    const raw = localStorage.getItem(INTEL_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
+// Each region keeps its own cache. The un-suffixed key is the older single cache, still read.
+function loadCachedIntel(region) {
+  for (const key of [`${INTEL_CACHE_KEY}:${region}`, INTEL_CACHE_KEY]) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || 'null');
+      if (intelFeedHasContent(parsed) && (parsed.activeRegion || 'global') === region) return parsed;
+    } catch {
+      // Unreadable cache entry: try the next one
+    }
   }
+  return null;
 }
 
 function saveCachedIntel(data) {
   try {
-    localStorage.setItem(INTEL_CACHE_KEY, JSON.stringify(data));
+    localStorage.setItem(`${INTEL_CACHE_KEY}:${data.activeRegion}`, JSON.stringify(data));
   } catch {
-    // Ignore storage quota
+    showToast('Updated, but there was no room to keep it for next time.', 'info');
   }
+}
+
+function emptyIntel(region) {
+  return { events: [], banners: [], news: [], schedule: [], lastUpdated: null, activeRegion: region, source: '' };
+}
+
+function intelFeedHasContent(feed) {
+  return Boolean(feed && ['events', 'banners', 'schedule', 'news'].some((k) => Array.isArray(feed[k]) && feed[k].length));
 }
 
 function initLiveIntelState() {
@@ -6166,20 +6214,7 @@ function initLiveIntelState() {
     };
   }
 
-  const cached = loadCachedIntel();
-  if (cached && (Array.isArray(cached.events) || Array.isArray(cached.banners))) {
-    state.intelData = cached;
-  } else {
-    state.intelData = {
-      events: [],
-      banners: [],
-      news: [],
-      schedule: [],
-      lastUpdated: null,
-      activeRegion: state.region,
-      source: 'offline-empty'
-    };
-  }
+  state.intelData = loadCachedIntel(state.region) || emptyIntel(state.region);
 }
 
 function unwrapIntelFeedPayload(json) {
@@ -6196,22 +6231,39 @@ function unwrapIntelFeedPayload(json) {
 // --------------------------------------------------------------------------
 
 let intelSyncInFlight = false;
+let intelSyncError = '';
+
+// One line for the status text beside the update button and on every Intel page.
+function renderIntelStatus() {
+  const data = state.intelData || {};
+  const when = data.lastUpdated ? new Date(data.lastUpdated).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const text = intelSyncInFlight ? 'Checking sources…'
+    : intelSyncError ? intelSyncError + (when ? ' Showing data from ' + when + '.' : '')
+    : when ? 'Updated ' + when + ' from ' + (data.source || 'web') : 'Not updated yet';
+  document.querySelectorAll('[data-intel-status]').forEach((el) => {
+    el.textContent = text;
+    el.classList.toggle('is-error', Boolean(intelSyncError) && !intelSyncInFlight);
+  });
+}
 
 async function syncLiveIntel({ force = true, silent = false } = {}) {
   if (intelSyncInFlight) return false;
   intelSyncInFlight = true;
+  intelSyncError = '';
 
   const updateBtn = document.getElementById('intel-update-btn');
   const btnLabel = document.getElementById('intel-btn-label');
   const setSpinning = function (on) {
     if (updateBtn) updateBtn.classList.toggle('syncing', !!on);
-    if (btnLabel) btnLabel.textContent = on ? 'Syncing…' : 'Update Intel';
-    ['events-force-refresh', 'banners-force-refresh', 'banners-empty-refresh-btn', 'news-force-refresh'].forEach(function (id) {
+    if (updateBtn) updateBtn.disabled = !!on;
+    if (btnLabel) btnLabel.textContent = on ? 'Updating…' : 'Update';
+    ['events-empty-trigger', 'banners-empty-refresh-btn'].forEach(function (id) {
       var b = document.getElementById(id);
       if (b) b.disabled = !!on;
     });
   };
   setSpinning(true);
+  renderIntelStatus();
 
   try {
     const region = state.region === 'jp' ? 'jp' : 'global';
@@ -6232,9 +6284,9 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
         if (resp.ok) {
           const json = await resp.json();
           const unwrapped = unwrapIntelFeedPayload(json);
-          if (unwrapped) {
+          if (intelFeedHasContent(unwrapped)) {
             feedResult = unwrapped;
-            activeSourceName = 'Oracle Cloud Server';
+            activeSourceName = 'your feed server';
           }
         }
       } catch {
@@ -6250,9 +6302,9 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
         if (resp.ok) {
           const json = await resp.json();
           const unwrapped = unwrapIntelFeedPayload(json);
-          if (unwrapped) {
+          if (intelFeedHasContent(unwrapped)) {
             feedResult = unwrapped;
-            activeSourceName = 'Web Fallback Proxy';
+            activeSourceName = 'DokkanDB and Dokkan Wiki';
           }
         }
       } catch {
@@ -6270,9 +6322,9 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
           if (resp.ok) {
             const json = await resp.json();
             const unwrapped = unwrapIntelFeedPayload(json);
-            if (unwrapped) {
+            if (intelFeedHasContent(unwrapped)) {
               feedResult = unwrapped;
-              activeSourceName = `Local Companion (Port ${port})`;
+              activeSourceName = 'the local helper';
               localCompanionBase = `http://127.0.0.1:${port}`;
               break;
             }
@@ -6291,9 +6343,10 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
     // Tier 4: Direct Client-Side DokkanDB + MediaWiki APIs (100% CORS-Friendly)
     if (!feedResult && preferredSource !== 'oracle') {
       try {
-        feedResult = await fetchClientSideWikiIntel(region, localCompanionBase);
-        if (feedResult && (feedResult.events?.length || feedResult.banners?.length || feedResult.schedule?.length)) {
-          activeSourceName = localCompanionBase ? 'Web Fallback + Local Proxy' : 'Direct DokkanDB + Wiki (Web)';
+        const direct = await fetchClientSideWikiIntel(region, localCompanionBase);
+        if (intelFeedHasContent(direct)) {
+          feedResult = direct;
+          activeSourceName = 'DokkanDB and Dokkan Wiki';
         }
       } catch {
         // Client-side direct fetch failed
@@ -6305,36 +6358,34 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
       feedResult.activeRegion = region;
       feedResult.lastUpdated = new Date().toISOString();
       state.intelData = feedResult;
-      state.selectedEvent = (feedResult.events && feedResult.events[0]) || null;
-      state.selectedBanner = (feedResult.banners && feedResult.banners[0]) || null;
+      state.selectedEvent = null;
+      state.selectedBanner = null;
       saveCachedIntel(feedResult);
 
-      updateIntelBadges();
-      if (state.view === 'events') renderEventsView();
-      if (state.view === 'banners') renderBannersView();
-      if (state.view === 'news') renderNewsView();
+      renderIntelViews();
 
       if (!silent) {
         showToast(
-          `Synced Dokkan Intel (${region.toUpperCase()}) via ${activeSourceName}: ${feedResult.events?.length || 0} events, ${feedResult.banners?.length || 0} banners`,
+          `Updated ${region === 'jp' ? 'Japan' : 'Global'}: ${feedResult.events?.length || 0} events, ${feedResult.banners?.length || 0} banners.`,
           'success'
         );
       }
       return true;
     } else {
-      if (!silent) {
-        showToast('Could not reach Oracle server or Web fallback. Check your internet connection.', 'error');
-      }
+      intelSyncError = preferredSource === 'oracle'
+        ? (state.oracleFeedUrl ? 'Your feed server did not answer.' : 'No feed server address is set.')
+        : 'None of the sources answered.';
+      if (!silent) showToast(intelSyncError + ' Nothing was changed. Check your connection, then update again.', 'error');
       return false;
     }
   } catch (err) {
-    if (!silent) {
-      showToast('Live Intel sync error: ' + (err && err.message ? err.message : 'Network error'), 'error');
-    }
+    intelSyncError = 'The update stopped: ' + (err && err.message ? err.message : 'network error') + '.';
+    if (!silent) showToast(intelSyncError, 'error');
     return false;
   } finally {
-    setSpinning(false);
     intelSyncInFlight = false;
+    setSpinning(false);
+    renderIntelStatus();
   }
 }
 
@@ -6960,18 +7011,7 @@ async function fetchClientSideWikiIntel(region, localCompanionBase) {
     } catch { }
   }
 
-  // Hydrate top 2 banners & top 2 events in background without blocking feed return
-  const topEvents = events.filter(function (e) { return e.category === 'challenge' || e.category === 'eza'; }).slice(0, 2);
-  const topBanners = banners.filter(function (b) { return b.status !== 'ended'; }).slice(0, 3);
-  Promise.allSettled([
-    ...topEvents.map(function (ev) { return hydrateEventDetailClient(ev); }),
-    ...topBanners.map(function (b) { return hydrateBannerDetailClient(b); })
-  ]).then(function () {
-    if (state.view === 'events') renderEventsView();
-    if (state.view === 'banners') renderBannersView();
-  }).catch(function () {});
-
-  return {
+  const feed = {
     events: events.slice(0, 36),
     banners: banners.slice(0, 80),
     news: news.slice(0, 15),
@@ -6981,6 +7021,20 @@ async function fetchClientSideWikiIntel(region, localCompanionBase) {
       wiki: { status: frontHtml ? 'ok' : 'unavailable', count: events.length }
     }
   };
+
+  // Hydrate top 2 banners & top 2 events in background without blocking feed return
+  const topEvents = events.filter(function (e) { return e.category === 'challenge' || e.category === 'eza'; }).slice(0, 2);
+  const topBanners = banners.filter(function (b) { return b.status !== 'ended'; }).slice(0, 3);
+  Promise.allSettled([
+    ...topEvents.map(function (ev) { return hydrateEventDetailClient(ev); }),
+    ...topBanners.map(function (b) { return hydrateBannerDetailClient(b); })
+  ]).then(function () {
+    if (state.intelData === feed) saveCachedIntel(feed);
+    if (state.view === 'events') renderEventsView();
+    if (state.view === 'banners') renderBannersView();
+  }).catch(function () {});
+
+  return feed;
 }
 
 async function hydrateEventDetailClient(ev) {
@@ -7204,43 +7258,49 @@ async function hydrateBannerDetailClient(banner) {
 // TOPBAR & SIDEBAR BADGES
 // --------------------------------------------------------------------------
 
-function updateIntelBadges() {
-  const intel = state.intelData || {};
-  const eventsCount = intel.events?.length || 0;
-  const bannersCount = intel.banners?.length || 0;
-  const newsCount = (intel.news?.length || 0) + (intel.schedule?.length || 0);
-
-  const eventsBadge = document.getElementById('nav-events-badge');
-  const bannersBadge = document.getElementById('nav-banners-badge');
-  const newsBadge = document.getElementById('nav-news-badge');
-
-  if (eventsBadge) eventsBadge.textContent = eventsCount > 0 ? String(eventsCount) : '—';
-  if (bannersBadge) bannersBadge.textContent = bannersCount > 0 ? String(bannersCount) : '—';
-  if (newsBadge) newsBadge.textContent = newsCount > 0 ? String(newsCount) : '—';
-
-  const regionBadge = document.getElementById('region-badge');
-  if (regionBadge) regionBadge.textContent = (state.region || 'global').toUpperCase();
-
-  const oracleBtn = document.getElementById('oracle-config-open');
-  if (oracleBtn) {
-    if (state.oracleFeedUrl && state.oracleFeedUrl.trim()) {
-      oracleBtn.classList.add('online');
-      oracleBtn.title = `Oracle Cloud connected: ${state.oracleFeedUrl}`;
-    } else {
-      oracleBtn.classList.remove('online');
-      oracleBtn.title = 'Oracle Cloud & Web Sync Settings';
-    }
-  }
+function regionName(region) {
+  return region === 'jp' ? 'Japan' : 'Global';
 }
 
-function toggleRegion() {
-  state.region = state.region === 'jp' ? 'global' : 'jp';
-  if (typeof save === 'function') save();
+function updateIntelBadges() {
+  const intel = state.intelData || {};
+  const setCount = (id, n) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = n > 0 ? String(n) : '';
+  };
+  setCount('nav-events-badge', (intel.events || []).filter(isEventActiveNow).length);
+  setCount('nav-banners-badge', (intel.banners || []).filter(isBannerActiveNow).length);
+  setCount('nav-news-badge', (intel.news?.length || 0) + (intel.schedule?.length || 0));
+  document.querySelectorAll('[data-region]').forEach((btn) => {
+    const on = btn.getAttribute('data-region') === (state.region || 'global');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function renderIntelViews() {
   updateIntelBadges();
-  showToast(`Switched release region to ${state.region.toUpperCase()}. Click "Update Intel" to load ${state.region.toUpperCase()} data.`, 'info');
+  renderIntelStatus();
   if (state.view === 'events') renderEventsView();
   if (state.view === 'banners') renderBannersView();
   if (state.view === 'news') renderNewsView();
+}
+
+function intelLink(url, label, cls) {
+  if (!/^https?:\/\//i.test(String(url || ''))) return '';
+  return `<a class="${cls || 'text-btn'}" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)} ${icon('external-link')}</a>`;
+}
+
+function setRegion(region) {
+  const next = region === 'jp' ? 'jp' : 'global';
+  if (next === state.region || intelSyncInFlight) return;
+  state.region = next;
+  state.selectedEvent = null;
+  state.selectedBanner = null;
+  intelSyncError = '';
+  state.intelData = loadCachedIntel(next) || emptyIntel(next);
+  save();
+  renderIntelViews();
 }
 
 // --------------------------------------------------------------------------
@@ -7284,241 +7344,143 @@ function isEventActiveNow(ev) {
 let currentEventCategory = 'all';
 let currentEventSearch = '';
 
+const EVENT_KINDS = { challenge: 'Challenge', eza: 'Extreme Z-Battle', growth: 'Growth and story' };
+
+function eventTimeText(ev) {
+  if (ev.startAt && new Date(ev.startAt).getTime() > Date.now()) {
+    return 'Starts in ' + formatIntelCountdown(ev.startAt, '').replace(' left', '');
+  }
+  if (ev.endAt) return formatIntelCountdown(ev.endAt, 'Open');
+  return ev.status === 'upcoming' ? 'Upcoming' : ev.status === 'ended' ? 'Ended' : 'No end date';
+}
+
 function renderEventsView() {
-  const intel = state.intelData || {};
-  const allEvents = Array.isArray(intel.events) ? intel.events : [];
-  const activeEvents = allEvents.filter(isEventActiveNow);
-
-  const totalEl = document.getElementById('events-count-total');
-  const challengeEl = document.getElementById('events-count-challenge');
-  const ezaEl = document.getElementById('events-count-eza');
-  const regionEl = document.getElementById('events-region-label');
-
-  if (totalEl) totalEl.textContent = String(activeEvents.length);
-  if (challengeEl) challengeEl.textContent = String(activeEvents.filter((e) => e.category === 'challenge').length);
-  if (ezaEl) ezaEl.textContent = String(activeEvents.filter((e) => e.category === 'eza').length);
-  if (regionEl) regionEl.textContent = (state.region || 'global').toUpperCase();
-
+  const allEvents = Array.isArray(state.intelData?.events) ? state.intelData.events : [];
+  const query = currentEventSearch.toLowerCase();
   const filtered = allEvents.filter((ev) => {
     if (currentEventCategory !== 'all' && ev.category !== currentEventCategory) return false;
-    if (currentEventSearch) {
-      const q = currentEventSearch.toLowerCase();
-      const titleMatch = (ev.title || '').toLowerCase().includes(q);
-      const descMatch = ((ev.summary || ev.description) || '').toLowerCase().includes(q);
-      const catMatch = (ev.category || '').toLowerCase().includes(q);
-      if (!titleMatch && !descMatch && !catMatch) return false;
-    }
-    return true;
-  }).sort((a, b) => {
-    const aActive = isEventActiveNow(a);
-    const bActive = isEventActiveNow(b);
-    if (aActive !== bActive) return aActive ? -1 : 1;
-    return 0;
+    return !query || `${ev.title || ''} ${ev.summary || ev.description || ''}`.toLowerCase().includes(query);
+  }).sort((a, b) => Number(isEventActiveNow(b)) - Number(isEventActiveNow(a)));
+
+  document.querySelectorAll('[data-event-count]').forEach((el) => {
+    const cat = el.getAttribute('data-event-count');
+    el.textContent = String(allEvents.filter((e) => cat === 'all' || e.category === cat).length);
   });
 
   const grid = document.getElementById('events-cards-grid');
   const emptyState = document.getElementById('events-empty-state');
-
   if (!grid) return;
+  const view = document.getElementById('view-events');
+  if (view) view.classList.toggle('is-empty', !allEvents.length);
+  if (emptyState) emptyState.hidden = allEvents.length > 0;
   grid.innerHTML = '';
-
-  if (filtered.length === 0) {
-    if (emptyState) {
-      emptyState.hidden = false;
-      emptyState.classList.add('show');
-    }
-    return;
-  }
-  if (emptyState) {
-    emptyState.hidden = true;
-    emptyState.classList.remove('show');
+  if (allEvents.length && !filtered.length) {
+    grid.innerHTML = '<div class="synergy-empty"><b>No events match.</b><p>Try another name or show all kinds.</p></div>';
   }
 
   filtered.forEach((ev) => {
-    const isAct = isEventActiveNow(ev);
-    const card = document.createElement('div');
-    card.className = 'event-card-item' + (!isAct ? ' is-concluded' : '') + (state.selectedEvent?.id === ev.id ? ' selected' : '');
+    const active = isEventActiveNow(ev);
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'event-card-item' + (active ? '' : ' is-concluded') + (state.selectedEvent?.id === ev.id ? ' selected' : '');
     card.setAttribute('data-event-id', ev.id);
-
-    const readiness = calculateEventBoxReadiness(ev);
-    const immList = (ev.globalImmunities && ev.globalImmunities.length)
-      ? ev.globalImmunities
-      : (ev.immunities && ev.immunities.length)
-        ? ev.immunities
-        : (ev.category === 'challenge' ? ['Stun Immune', 'Seal Immune'] : ['Category Weakness']);
-
-    const immunitiesHtml = immList
-      .slice(0, 3)
-      .map((im) => {
-        const isDanger = /dodge|slot lock|aoe/i.test(im);
-        return `<span class="immunity-chip ${isDanger ? 'danger' : 'warning'}">${escapeHtml(im)}</span>`;
-      })
-      .join('');
-
-    const tagClass = ev.category === 'challenge' ? 'tag-challenge' : ev.category === 'eza' ? 'tag-eza' : 'tag-growth';
-    const periodText = ev.endAt
-      ? formatIntelCountdown(ev.endAt, 'Active')
-      : ev.startAt
-        ? 'Starts ' + formatIntelCountdown(ev.startAt, 'Soon')
-        : (ev.period || (ev.status === 'upcoming' ? 'Upcoming' : ev.status === 'ended' ? 'Ended' : 'Active'));
-    const isEnded = !isAct && (periodText === 'Ended' || ev.status === 'ended');
-
+    card.setAttribute('aria-pressed', state.selectedEvent?.id === ev.id ? 'true' : 'false');
+    const match = calculateEventBoxReadiness(ev);
     card.innerHTML = `
-      <div class="event-thumb-wrap">
-        ${ev.imageUrl ? `<img src="${escapeHtml(ev.imageUrl)}" alt="${escapeHtml(ev.title)}" loading="lazy" onerror="this.style.display='none'">` : `<span class="placeholder-glyph">⚔</span>`}
-      </div>
-      <div class="event-info-col">
-        <div class="event-meta-line">
-          <span class="event-category-tag ${tagClass}">${escapeHtml((ev.category || 'event').toUpperCase())}</span>
-          <span class="badge-pill ${isEnded ? 'pill-ended' : ''}">${escapeHtml(periodText)}</span>
-        </div>
-        <h3 class="event-title-h3">${escapeHtml(ev.title)}</h3>
-        <p class="event-detail-desc">${escapeHtml(ev.summary || ev.description || 'Boss phases, immunities, and recommended categories.')}</p>
-        <div class="event-immunities-row">${immunitiesHtml}</div>
-      </div>
-      <div class="event-readiness-col">
-        <span class="readiness-pill ${readiness.count >= 6 ? 'ready' : ''}" title="${escapeHtml(readiness.label)}">${readiness.count}/6 In Box</span>
-        <button type="button" class="btn btn-quiet btn-mini">Inspect ↗</button>
-      </div>
+      <span class="event-thumb-wrap">
+        ${ev.imageUrl ? `<img src="${escapeHtml(ev.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+        ${icon('events')}
+      </span>
+      <span class="event-info-col">
+        <b class="event-title-h3">${escapeHtml(ev.title)}</b>
+        <span class="event-meta-line">${escapeHtml(EVENT_KINDS[ev.category] || 'Event')}${match.known ? ` · ${match.count} of your cards fit` : ''}</span>
+      </span>
+      <span class="event-time tabular">${escapeHtml(eventTimeText(ev))}</span>
     `;
-
-    card.addEventListener('click', async () => {
-      state.selectedEvent = ev;
-      renderEventsView();
-      renderEventDetailInspector(ev);
-      if (!ev.cheatSheetLoaded && ev.wikiPage) {
-        await hydrateEventDetailClient(ev);
-        if (state.selectedEvent && state.selectedEvent.id === ev.id) {
-          renderEventDetailInspector(ev);
-        }
-      }
-    });
-
+    card.addEventListener('click', () => selectEvent(ev));
     grid.appendChild(card);
   });
 
-  if (state.selectedEvent) {
-    renderEventDetailInspector(state.selectedEvent);
-  }
+  renderEventDetailInspector(allEvents.find((e) => e.id === state.selectedEvent?.id) || null);
 }
 
-function calculateEventBoxReadiness(ev) {
-  const boxUnits = Array.isArray(state.box) ? state.box : [];
-  if (!boxUnits.length) return { count: 0, label: '0 units in box' };
-
-  const weaknesses = Array.isArray(ev && ev.weaknesses) ? ev.weaknesses : [];
-  let readyUnits = boxUnits.filter((u) => u && (u.rarity === 'LR' || u.rarity === 'UR'));
-  if (weaknesses.length) {
-    const matched = readyUnits.filter((u) => {
-      const cats = Array.isArray(u.categories) ? u.categories : [];
-      return cats.some((c) => weaknesses.some((w) => String(c).toLowerCase().includes(String(w).toLowerCase())));
-    });
-    if (matched.length > 0) readyUnits = matched;
+async function selectEvent(ev) {
+  state.selectedEvent = ev;
+  ev.detailLoading = Boolean(ev.wikiPage && !ev.cheatSheetLoaded);
+  renderEventsView();
+  const card = document.querySelector('.event-card-item.selected');
+  if (card) card.focus({ preventScroll: true });
+  if (window.matchMedia('(max-width: 1100px)').matches) {
+    document.getElementById('event-detail-panel').scrollIntoView({ block: 'start' });
   }
-  const count = Math.min(6, readyUnits.length);
-  return {
-    count,
-    label: count >= 6 ? 'Full squad available in your box!' : `${count} / 6 units ready`
-  };
+  if (!ev.detailLoading) return;
+  await hydrateEventDetailClient(ev).catch(() => {});
+  ev.detailLoading = false;
+  if (state.intelData?.events?.includes(ev)) saveCachedIntel(state.intelData);
+  if (state.selectedEvent === ev && state.view === 'events') renderEventsView();
+}
+
+// Counts cards in the box that share a category with the event's listed weaknesses.
+function calculateEventBoxReadiness(ev) {
+  const weaknesses = (ev?.weaknesses || []).map((w) => String(w).toLowerCase());
+  if (!weaknesses.length) return { known: false, count: 0, cards: [] };
+  const cards = (state.box || []).filter((c) =>
+    (c.categories || []).some((cat) => weaknesses.includes(String(cat).toLowerCase())));
+  return { known: true, count: cards.length, cards };
 }
 
 function renderEventDetailInspector(ev) {
   const emptyPanel = document.getElementById('event-detail-empty');
   const contentPanel = document.getElementById('event-detail-content');
   if (!contentPanel) return;
+  if (emptyPanel) emptyPanel.hidden = Boolean(ev);
+  contentPanel.hidden = !ev;
+  if (!ev) return;
 
-  if (emptyPanel) emptyPanel.hidden = true;
-  contentPanel.hidden = false;
-
-  const rawPhases = (ev.stages && ev.stages.length)
-    ? ev.stages
-    : (ev.bossPhases && ev.bossPhases.length)
-      ? ev.bossPhases
-      : [
-          {
-            name: ev.title,
-            bossTypes: ['AGL', 'STR'],
-            immunities: (ev.globalImmunities && ev.globalImmunities.length) ? ev.globalImmunities : ['Stun Immune', 'Seal Immune'],
-            notes: ev.wikiPage ? 'Click "Build Team" below or open full stage links for phase stats.' : 'Standard event rules apply.'
-          }
-        ];
-
-  const phasesHtml = rawPhases
-    .map((ph, idx) => {
-      const typeText = Array.isArray(ph.bossTypes) && ph.bossTypes.length
-        ? ph.bossTypes.join(' / ')
-        : (ph.type || 'VAR');
-      const imms = (ph.immunities && ph.immunities.length) ? ph.immunities : [];
-      return `
-    <div class="boss-phase-card">
-      <div class="phase-card-top">
-        <b>${escapeHtml(ph.name || `Stage ${idx + 1}`)}</b>
-        <span class="phase-type-pill badge-pill" style="color:#ffd86b">${escapeHtml(typeText)}</span>
-      </div>
-      ${ph.damageReduction || ph.hp ? `
-      <div class="phase-stats-row">
-        ${ph.damageReduction ? `<span>DMG REDUCTION: <b>${escapeHtml(ph.damageReduction)}</b></span>` : ''}
-        ${ph.hp ? `<span>EST. HP: <b>${escapeHtml(ph.hp)}</b></span>` : ''}
-      </div>` : ''}
-      ${imms.length ? `
-      <div class="event-immunities-row">
-        ${imms.map((im) => `<span class="immunity-chip danger">${escapeHtml(im)}</span>`).join('')}
-      </div>` : ''}
-      ${(ph.notes || ph.note) ? `<p style="margin:6px 0 0;font-size:11.5px;color:var(--muted)">${escapeHtml(ph.notes || ph.note)}</p>` : ''}
-    </div>
-  `;
-    })
-    .join('');
-
-  const recCategories = (ev.weaknesses && ev.weaknesses.length)
-    ? ev.weaknesses
-    : (ev.recommendedCategories && ev.recommendedCategories.length)
-      ? ev.recommendedCategories
-      : ['Realm of Gods', 'Pure Saiyans', 'Super Heroes'];
-
+  const chips = (list, cls) => list.map((x) => `<span class="${cls}">${escapeHtml(x)}</span>`).join('');
+  const stages = ev.stages && ev.stages.length ? ev.stages : ev.bossPhases || [];
+  const immunities = ev.globalImmunities && ev.globalImmunities.length ? ev.globalImmunities : ev.immunities || [];
+  const weaknesses = ev.weaknesses || [];
+  const match = calculateEventBoxReadiness(ev);
   const links = ev.sourceLinks || clientBuildCrossSourceLinks(ev.title, state.region, { kind: 'event', wikiPage: ev.wikiPage });
 
-  contentPanel.innerHTML = `
-    <div class="inspector-kicker">CHEAT SHEET INSPECTOR</div>
-    <div class="event-inspector-head" style="display:flex;align-items:center;gap:12px;margin:4px 0 8px">
-      ${ev.imageUrl ? `<div class="event-thumb-wrap" style="width:56px;height:56px"><img src="${escapeHtml(ev.imageUrl)}" alt="${escapeHtml(ev.title)}" loading="lazy" onerror="this.parentElement.style.display='none'"></div>` : ''}
-      <div style="min-width:0;flex:1">
-        <h3 style="margin:0 0 4px">${escapeHtml(ev.title)}</h3>
-        <p style="margin:0">${escapeHtml(ev.summary || ev.description || 'Boss phases, immunities, and weaknesses breakdown.')}</p>
-      </div>
-    </div>
-    
-    <div class="boss-phases-grid">
-      <div class="inspector-kicker">STAGES &amp; BOSS IMMUNITIES</div>
-      ${phasesHtml}
-    </div>
-
-    <div class="cheat-sheet-recommendations">
-      <div class="inspector-kicker">WEAKNESSES &amp; RECOMMENDED CATEGORIES</div>
-      <div>
-        ${recCategories.map((c) => `<span class="rec-category-chip">${escapeHtml(c)}</span>`).join('')}
-      </div>
-    </div>
-
-    <div class="cheat-sheet-recommendations" style="display:flex;gap:8px;flex-wrap:wrap">
-      <a class="btn btn-quiet btn-mini" href="${escapeHtml(links.wiki)}" target="_blank" rel="noopener noreferrer">Wiki ↗</a>
-      <a class="btn btn-quiet btn-mini" href="${escapeHtml(links.dokkaninfo)}" target="_blank" rel="noopener noreferrer">DokkanInfo ↗</a>
-      <a class="btn btn-quiet btn-mini" href="${escapeHtml(links.dokkandb)}" target="_blank" rel="noopener noreferrer">DokkanDB ↗</a>
-      <a class="btn btn-quiet btn-mini" href="${escapeHtml(links.dokkanfyi)}" target="_blank" rel="noopener noreferrer">DOKKAN.FYI ↗</a>
-    </div>
-
-    <button type="button" class="btn btn-primary build-for-event-btn" id="build-for-event-action">
-      <span>⌘</span> Build Team for this Event
-    </button>
-  `;
-
-  const buildBtn = document.getElementById('build-for-event-action');
-  if (buildBtn) {
-    buildBtn.addEventListener('click', () => {
-      setView('team');
-      showToast(`Switched to Team Builder for ${ev.title}!`, 'info');
-    });
+  let sheet;
+  if (ev.detailLoading) {
+    sheet = '<p class="inspector-note" role="status">Loading the cheat sheet from Dokkan Wiki…</p>';
+  } else if (!stages.length && !immunities.length && !weaknesses.length) {
+    sheet = `<p class="inspector-note">No cheat sheet ${ev.cheatSheetLoaded ? 'could be read from the wiki page' : 'loaded'} for this event. The links below have the full stage details.</p>`;
+  } else {
+    sheet = `
+      ${weaknesses.length ? `<h4>Weak to these categories</h4><div class="chip-row">${chips(weaknesses, 'rec-category-chip')}</div>` : ''}
+      ${immunities.length ? `<h4>Immunities</h4><div class="chip-row">${chips(immunities, 'immunity-chip')}</div>` : ''}
+      ${stages.length ? `<h4>Stages</h4><div class="boss-phases-grid">${stages.map((ph, idx) => `
+        <div class="boss-phase-card">
+          <div class="phase-card-top"><b>${escapeHtml(ph.name || `Stage ${idx + 1}`)}</b>
+            <span>${(ph.bossTypes || []).map((t) => `<i class="type-tag type-${escapeHtml(String(t).toLowerCase())}">${escapeHtml(t)}</i>`).join('')}</span></div>
+          ${ph.damageReduction || ph.hp ? `<div class="phase-stats-row">${ph.damageReduction ? `<span>Damage reduction <b>${escapeHtml(ph.damageReduction)}</b></span>` : ''}${ph.hp ? `<span>HP <b>${escapeHtml(ph.hp)}</b></span>` : ''}</div>` : ''}
+          ${(ph.immunities || []).length ? `<p>${escapeHtml(ph.immunities.join(', '))}</p>` : ''}
+          ${ph.notes || ph.note ? `<p>${escapeHtml(ph.notes || ph.note)}</p>` : ''}
+        </div>`).join('')}</div>` : ''}`;
   }
+
+  contentPanel.innerHTML = `
+    <div class="event-inspector-head">
+      <h3>${escapeHtml(ev.title)}</h3>
+      <p>${escapeHtml(EVENT_KINDS[ev.category] || 'Event')} · ${escapeHtml(eventTimeText(ev))}</p>
+    </div>
+    ${match.known ? `<h4>Cards in your box that fit</h4>${match.count
+      ? `<div class="fit-cards">${match.cards.slice(0, 12).map((c) => `<button type="button" class="fit-card" data-fit-card="${escapeHtml(c.id)}" aria-label="${escapeHtml(c.name)}" title="${escapeHtml(c.name)}">${art(c, 'fit-art')}</button>`).join('')}${match.count > 12 ? `<span class="fit-more">+${match.count - 12}</span>` : ''}</div>`
+      : '<p class="inspector-note">None yet. Cards need category data for this check, which the card catalog fills in.</p>'}` : ''}
+    ${sheet}
+    <div class="inspector-links">
+      ${intelLink(links.wiki, 'Wiki')}${intelLink(links.dokkaninfo, 'DokkanInfo')}${intelLink(links.dokkandb, 'DokkanDB')}${intelLink(links.dokkanfyi, 'DOKKAN.FYI')}
+    </div>
+    <button type="button" class="btn btn-quiet" id="build-for-event-action">Open the team board</button>
+  `;
+  contentPanel.querySelectorAll('[data-fit-card]').forEach((btn) => {
+    btn.addEventListener('click', () => openDetails(btn.getAttribute('data-fit-card')));
+  });
+  document.getElementById('build-for-event-action').addEventListener('click', () => setView('team'));
 }
 
 // --------------------------------------------------------------------------
@@ -7638,6 +7600,22 @@ function ensureBannerCountdownTicker() {
   }, 1000);
 }
 
+// Stand-in for missing banner artwork: the featured cards themselves, when they are known.
+function bannerPortraits(b) {
+  return (b.featuredUnits || []).slice(0, 5).map((u) => unitImg(u)).join('') || icon('banners');
+}
+
+function unitThumbUrl(u) {
+  const id = String(u.assetId || (/^[14]\d{5,7}$/.test(String(u.id || '')) ? String(u.id).slice(0, -1) + '0' : ''));
+  return u.imageURL || u.imageUrl || u.fallbackThumb || (id ? `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${id}_thumb/card_${id}_thumb.png` : '');
+}
+
+function unitImg(u) {
+  const src = unitThumbUrl(u);
+  if (!src) return '';
+  return `<img src="${escapeHtml(src)}" data-fallback-src="${escapeHtml(u.fallbackThumb || '')}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="var f=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';if(f&&f!==this.src)this.src=f;else this.remove()">`;
+}
+
 function renderBannersView() {
   const intel = state.intelData || {};
   const banners = Array.isArray(intel.banners) ? intel.banners : [];
@@ -7652,7 +7630,9 @@ function renderBannersView() {
       const btnCat = Number(btn.getAttribute('data-banner-cat') || 1);
       const isSelected = btnCat === activeCat;
       btn.classList.toggle('active', isSelected);
-      btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      const count = btn.querySelector('.count');
+      if (count) count.textContent = String(getFilteredBanners(banners, { categoryId: btnCat, search: searchQuery, activeOnly }).length);
     });
   }
 
@@ -7662,15 +7642,7 @@ function renderBannersView() {
   }
 
   const activeSwitch = document.getElementById('banners-active-only');
-  if (activeSwitch) {
-    activeSwitch.classList.toggle('on', activeOnly);
-    activeSwitch.setAttribute('aria-checked', activeOnly ? 'true' : 'false');
-  }
-  const activeSwitchWrap = document.getElementById('banners-active-only-wrap');
-  if (activeSwitchWrap) {
-    activeSwitchWrap.classList.toggle('on', activeOnly);
-    activeSwitchWrap.setAttribute('aria-checked', activeOnly ? 'true' : 'false');
-  }
+  if (activeSwitch) activeSwitch.checked = activeOnly;
 
   const grid = document.getElementById('banners-cards-grid');
   const emptyState = document.getElementById('banners-empty-state');
@@ -7689,16 +7661,17 @@ function renderBannersView() {
 
   if (filtered.length === 0) {
     if (emptyState) emptyState.hidden = false;
-    if (emptyTitle) {
-      emptyTitle.textContent = banners.length === 0
-        ? 'No summons loaded yet'
-        : 'No summons match your current filter';
-    }
+    const none = banners.length === 0;
+    if (emptyTitle) emptyTitle.textContent = none ? 'No summons loaded yet' : 'Nothing here matches';
     if (emptyDesc) {
-      emptyDesc.textContent = banners.length === 0
-        ? 'Click "Sync Live Banners" below or "Update Intel" in the top bar to fetch live DokkanDB & Dokkan Wiki summons.'
-        : 'Try another category tab, clear the search bar, or toggle Active Only off to browse past summons.';
+      emptyDesc.textContent = none
+        ? 'Press Update to fetch the current banners from DokkanDB and Dokkan Wiki.'
+        : 'Pick another tab, clear the search, or include banners that have ended.';
     }
+    const showAll = document.getElementById('banners-show-all-btn');
+    if (showAll) showAll.hidden = none;
+    const refresh = document.getElementById('banners-empty-refresh-btn');
+    if (refresh) refresh.hidden = !none;
     return;
   }
 
@@ -7708,47 +7681,25 @@ function renderBannersView() {
 
   filtered.forEach((b) => {
     const cd = formatDdbCountdown(b.endAt, b.startAt);
-    const startParts = formatDdbDateParts(b.startAt);
     const endParts = formatDdbDateParts(b.endAt);
-    const card = document.createElement('article');
+    const card = document.createElement('button');
+    card.type = 'button';
     card.className = 'ddb-banner-card' + (cd.ended ? ' is-ended' : '');
-    card.setAttribute('tabindex', '0');
-    card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', `Open Summon Simulator for ${b.title}`);
-
     const primaryArt = b.imageUrl || b.fallbackImageUrl || '';
     const fallbackArt = b.fallbackImageUrl || '';
-    const coinHtml = b.coinImageUrl
-      ? `<img class="ddb-coin-icon" src="${escapeHtml(b.coinImageUrl)}" alt="${escapeHtml(b.coinType || 'Summon Coin')}" title="${escapeHtml(b.coinType || 'Summon Coin')}" referrerpolicy="no-referrer" loading="lazy" onerror="this.outerHTML='<span class=\\'ddb-footer-arrow\\'>→</span>'">`
-      : `<span class="ddb-footer-arrow" aria-hidden="true">→</span>`;
-
     card.innerHTML = `
-      <div class="ddb-banner-art-wrap ${primaryArt ? '' : 'art-failed'}">
-        ${primaryArt ? `<img src="${escapeHtml(primaryArt)}" data-fallback-src="${escapeHtml(fallbackArt)}" alt="${escapeHtml(b.title)}" referrerpolicy="no-referrer" loading="lazy">` : ''}
-        <div class="ddb-banner-art-fallback">
-          <div class="ddb-fallback-title">${escapeHtml(b.title)}</div>
-        </div>
-        <div class="ddb-banner-scrim"></div>
-        ${!cd.hideChip ? `<div class="ddb-countdown-chip ${cd.ended ? 'is-ended' : ''}" data-banner-countdown="${escapeHtml(b.endAt || '')}" data-banner-start="${escapeHtml(b.startAt || '')}">${escapeHtml(cd.text)}</div>` : ''}
-        <button type="button" class="ddb-sim-cta-btn">SUMMON SIMULATOR</button>
-      </div>
-      <div class="ddb-banner-body">
-        <h3 class="ddb-banner-title">${escapeHtml(b.title)}</h3>
-        <p class="ddb-banner-desc">${escapeHtml(b.description || `${(b.featuredRate * 100).toFixed(0)}% Featured SSR · ${b.coinType || 'Dokkan Summon'}`)}</p>
-      </div>
-      <div class="ddb-banner-footer">
-        <div class="ddb-date-col start">
-          <span class="ddb-date-lbl">START</span>
-          <span class="ddb-date-day">${escapeHtml(startParts.day)}</span>
-          ${startParts.time ? `<span class="ddb-date-time">${escapeHtml(startParts.time)}</span>` : ''}
-        </div>
-        <div class="ddb-coin-center">${coinHtml}</div>
-        <div class="ddb-date-col end">
-          <span class="ddb-date-lbl">END</span>
-          <span class="ddb-date-day">${escapeHtml(endParts.day)}</span>
-          ${endParts.time ? `<span class="ddb-date-time">${escapeHtml(endParts.time)}</span>` : ''}
-        </div>
-      </div>
+      <span class="ddb-banner-art-wrap ${primaryArt ? '' : 'art-failed'}">
+        ${primaryArt ? `<img src="${escapeHtml(primaryArt)}" data-fallback-src="${escapeHtml(fallbackArt)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ''}
+        <span class="ddb-banner-art-fallback">${bannerPortraits(b)}</span>
+      </span>
+      <span class="ddb-banner-body">
+        <b class="ddb-banner-title">${escapeHtml(b.title)}</b>
+        <span class="ddb-banner-desc">${escapeHtml(b.coinType || b.description || '')}</span>
+        <span class="ddb-banner-time tabular">
+          ${cd.hideChip ? `<span>${escapeHtml(cd.text)}</span>` : `<span class="ddb-countdown-chip ${cd.ended ? 'is-ended' : ''}" data-banner-countdown="${escapeHtml(b.endAt || '')}" data-banner-start="${escapeHtml(b.startAt || '')}">${escapeHtml(cd.text)}</span>`}
+          ${endParts.time ? `<span>until ${escapeHtml(endParts.day)}, ${escapeHtml(endParts.time)}</span>` : ''}
+        </span>
+      </span>
     `;
 
     const artWrap = card.querySelector('.ddb-banner-art-wrap');
@@ -7765,24 +7716,17 @@ function renderBannersView() {
       });
     }
 
-    const openHandler = (e) => {
-      if (e) e.stopPropagation();
-      openBannerSimulatorModal(b);
-    };
-    card.addEventListener('click', openHandler);
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        openHandler(e);
-      }
-    });
-    const ctaBtn = card.querySelector('.ddb-sim-cta-btn');
-    if (ctaBtn) ctaBtn.addEventListener('click', openHandler);
-
+    card.addEventListener('click', () => openBannerSimulatorModal(b));
     grid.appendChild(card);
   });
 
   ensureBannerCountdownTicker();
+}
+
+function bannerRatesText(banner) {
+  const pct = (n) => (Number(n || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
+  const text = `SSR ${pct((banner.featuredRate || 0) + (banner.unfeaturedRate || 0))}, of which featured ${pct(banner.featuredRate)}.`;
+  return banner.detailLoaded && banner.source !== 'wiki' ? text : text + ' Typical for this kind of banner, not confirmed for this one.';
 }
 
 function openBannerSimulatorModal(banner) {
@@ -7807,131 +7751,65 @@ function openBannerSimulatorModal(banner) {
   }
 
   const cd = formatDdbCountdown(banner.endAt, banner.startAt);
-  const featPct = ((banner.featuredRate || 0.05) * 100).toFixed(1).replace(/\.0$/, '');
-  const unfeatPct = ((banner.unfeaturedRate || 0.05) * 100).toFixed(1).replace(/\.0$/, '');
-  const totalSsrPct = (((banner.featuredRate || 0) + (banner.unfeaturedRate || 0)) * 100).toFixed(1).replace(/\.0$/, '');
   const singleCost = Number.isFinite(Number(banner.costPerSingle)) ? Number(banner.costPerSingle) : 5;
   const multiCost = Number.isFinite(Number(banner.costPerMulti)) ? Number(banner.costPerMulti) : 50;
   const multiCount = Number(banner.multiItemsCount) > 0 ? Number(banner.multiItemsCount) : 10;
   const links = banner.sourceLinks || clientBuildCrossSourceLinks(banner.title, banner.region || state.region, { kind: 'banner', wikiPage: banner.wikiPage });
 
+  const stoneBanner = !['friend', 'ticket'].includes(banner.summonType);
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = `
     <div class="summon-modal-box" role="dialog" aria-modal="true" aria-labelledby="summon-modal-title">
-      <div class="summon-modal-head">
-        <div class="summon-modal-head-info">
-          ${banner.imageUrl || banner.fallbackImageUrl ? `<img class="summon-modal-art-thumb" src="${escapeHtml(banner.imageUrl || banner.fallbackImageUrl)}" alt="${escapeHtml(banner.title)}" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
-          <div class="summon-modal-title-wrap">
-            <h2 id="summon-modal-title">${escapeHtml(banner.title)}</h2>
-            <div class="summon-modal-meta">
-              <span data-banner-countdown="${escapeHtml(banner.endAt || '')}" data-banner-start="${escapeHtml(banner.startAt || '')}">${escapeHtml(cd.text)}</span>
-              <span class="sep">·</span>
-              <span id="modal-rates-summary">${escapeHtml(`${featPct}% Featured · ${unfeatPct}% Unfeatured (${totalSsrPct}% SSR)`)}</span>
-              ${banner.coinType ? `<span class="sep">·</span><span>${banner.coinImageUrl ? `<img class="summon-modal-coin-inline" src="${escapeHtml(banner.coinImageUrl)}" alt="" referrerpolicy="no-referrer"> ` : ''}${escapeHtml(banner.coinType)}</span>` : ''}
-            </div>
-          </div>
+      <div class="modal-head">
+        <div>
+          <h2 id="summon-modal-title">${escapeHtml(banner.title)}</h2>
+          <p><span data-banner-countdown="${escapeHtml(banner.endAt || '')}" data-banner-start="${escapeHtml(banner.startAt || '')}">${escapeHtml(cd.text)}</span>${banner.coinType ? ' · ' + escapeHtml(banner.coinType) : ''}</p>
         </div>
-        <button type="button" class="icon-btn" id="summon-modal-close" aria-label="Close">×</button>
+        <button type="button" class="icon-btn" id="summon-modal-close" aria-label="Close">${icon('x')}</button>
       </div>
-
       <div class="summon-modal-body">
-        <div class="summon-modal-left">
-          ${banner.description ? `<div class="summon-modal-desc-box">${escapeHtml(banner.description)}</div>` : ''}
-          <div class="summon-modal-links">
-            ${links.dokkandb ? `<a class="summon-source-btn" href="${escapeHtml(links.dokkandb)}" target="_blank" rel="noopener noreferrer">DokkanDB ↗</a>` : ''}
-            ${links.dokkaninfo ? `<a class="summon-source-btn" href="${escapeHtml(links.dokkaninfo)}" target="_blank" rel="noopener noreferrer">DokkanInfo ↗</a>` : ''}
-            ${links.dokkanfyi ? `<a class="summon-source-btn" href="${escapeHtml(links.dokkanfyi)}" target="_blank" rel="noopener noreferrer">DOKKAN.FYI ↗</a>` : ''}
-            ${links.wiki ? `<a class="summon-source-btn" href="${escapeHtml(links.wiki)}" target="_blank" rel="noopener noreferrer">Wiki ↗</a>` : ''}
+        <section class="summon-sim-card">
+          <h3>Practice pulls</h3>
+          <p class="calc-sub">Uses the rates below. No stones are spent.</p>
+          <div class="sim-actions-row">
+            <button type="button" class="btn btn-primary sim-btn" id="sim-multi-btn">Pull ${multiCount} for ${multiCost} ${escapeHtml(currencyLabel)}</button>
+            <button type="button" class="btn btn-quiet sim-btn" id="sim-single-btn">Pull 1 for ${singleCost}</button>
+            ${stoneBanner ? '<button type="button" class="btn btn-quiet sim-btn" id="sim-ticket-btn">Free 10</button>' : ''}
           </div>
-          <div class="featured-units-section">
-            <div class="panel-title-row">
-              <div>
-                <span class="section-kicker">${banner.summonType === 'friend' ? 'FEATURED / TOP POOL' : 'FEATURED SSR POOL'}</span>
-                <h3>Featured characters</h3>
-              </div>
-              <div class="pool-actions">
-                <span class="tabular pool-count" id="featured-pool-count">Loading…</span>
-              </div>
+          <div class="sim-animation-stage" id="sim-stage" aria-live="polite">
+            <p class="sim-stage-default" id="sim-stage-placeholder">Your pulls land here.</p>
+            <div class="sim-stage-active" id="sim-stage-active" hidden>
+              <div class="sim-summon-tier" id="sim-tier-callout"></div>
+              <div class="sim-cards-grid" id="sim-pulled-grid"></div>
             </div>
+          </div>
+          <p class="sim-ledger-summary tabular"><b id="sim-pull-count">0</b> pulls, <b id="sim-ssr-count">0</b> SSR, <b id="sim-feat-count">0</b> featured, <b id="sim-stones-used">0 ${escapeHtml(currencyLabel)}</b> spent</p>
+          <div class="sim-save-row">
+            <button type="button" class="btn btn-quiet" id="sim-add-to-box-btn">Add featured pulls to my box</button>
+            <button type="button" class="text-btn" id="sim-reset-btn">Reset</button>
+            <button type="button" class="text-btn" id="sim-sound-toggle" aria-pressed="${state.simAudio !== false}">Sound ${state.simAudio !== false ? 'on' : 'off'}</button>
+          </div>
+        </section>
+        <div class="summon-modal-side">
+          ${stoneBanner ? `<section class="prob-calc-card">
+            <h3>Odds of one specific card</h3>
+            <div class="odds-line"><strong class="tabular" id="odds-target-val">0.0%</strong><span>with <b id="ds-budget-display">300 DS</b> <span id="ds-multis-display"></span></span></div>
+            <input type="range" id="ds-budget-slider" min="50" max="2500" step="50" value="300" aria-label="Dragon Stones to spend">
+            <dl class="odds-more tabular">
+              <div><dt>Any featured card</dt><dd id="odds-any-featured">0.0%</dd></div>
+              <div><dt>Average cost of that one card</dt><dd id="odds-expected-ds"></dd></div>
+            </dl>
+            <label class="checkbox-label"><input type="checkbox" id="calc-double-rates" ${banner.bannerType === 'double_rates' ? 'checked' : ''}> Double rates (10% featured)</label>
+            <label class="checkbox-label"><input type="checkbox" id="calc-step-up" ${banner.bannerType === 'stepup' ? 'checked' : ''}> Every fourth multi is free</label>
+          </section>` : ''}
+          <section class="featured-units-section">
+            <h3>Featured characters <span class="tabular pool-count" id="featured-pool-count"></span></h3>
+            <p class="calc-sub" id="modal-rates-summary">${escapeHtml(bannerRatesText(banner))}</p>
             <div class="featured-pool-grid" id="featured-pool-grid"></div>
-          </div>
-        </div>
-
-        <div class="summon-modal-right">
-          <div class="prob-calc-card">
-            <div class="panel-title-row">
-              <div>
-                <span class="section-kicker">PULL CHANCE CALCULATOR</span>
-                <h3>Target unit odds</h3>
-              </div>
-              <span class="badge-pill badge-math">Binomial GSSR Math</span>
-            </div>
-            <p class="calc-sub" id="calc-sub-text">Deterministic probability of pulling at least 1 copy of your target featured unit on this banner.</p>
-            <div class="calc-controls">
-              <div class="slider-row">
-                <label for="ds-budget-slider">Dragon Stones: <b id="ds-budget-display" class="highlight-ds">300 DS</b> <span id="ds-multis-display">(6 multi-summons)</span></label>
-                <input type="range" id="ds-budget-slider" min="50" max="2500" step="50" value="300">
-              </div>
-              <div class="calc-rate-row">
-                <label class="checkbox-label"><input type="checkbox" id="calc-double-rates" ${banner.bannerType === 'double_rates' ? 'checked' : ''}> <span>Carnival / Double Rates (10% Featured)</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="calc-step-up" ${banner.bannerType === 'stepup' ? 'checked' : ''}> <span>Discount / 3+1 Free Cycle</span></label>
-              </div>
-            </div>
-            <div class="odds-display-grid">
-              <div class="odds-box main-odds">
-                <span class="odds-lbl">CHANCE FOR TARGET</span>
-                <strong class="odds-val" id="odds-target-val">0.0%</strong>
-                <small id="odds-target-sub">at least 1 copy</small>
-              </div>
-              <div class="odds-box">
-                <span class="odds-lbl">ANY FEATURED SSR</span>
-                <strong class="odds-val" id="odds-any-featured">0.0%</strong>
-                <small>average pulls</small>
-              </div>
-              <div class="odds-box">
-                <span class="odds-lbl">EXPECTED STONES</span>
-                <strong class="odds-val" id="odds-expected-ds">~700 DS</strong>
-                <small>for ~63.2% 1-copy rate</small>
-              </div>
-            </div>
-          </div>
-
-          <div class="summon-sim-card">
-            <div class="panel-title-row">
-              <div>
-                <span class="section-kicker">PULL SIMULATOR</span>
-                <h3>Simulate summons</h3>
-              </div>
-              <div class="sim-audio-wrap">
-                <button type="button" class="btn btn-quiet btn-mini" id="sim-sound-toggle" title="Toggle audio chime">${state.simAudio !== false ? '🔊 Sound ON' : '🔇 Sound OFF'}</button>
-                <button type="button" class="btn btn-quiet btn-mini" id="sim-reset-btn">Reset</button>
-              </div>
-            </div>
-            <div class="sim-actions-row">
-              <button type="button" class="btn btn-primary sim-btn" id="sim-multi-btn"><span class="btn-glyph">✦</span> Multi ${multiCount}x (${multiCost} ${escapeHtml(currencyLabel)})</button>
-              <button type="button" class="btn btn-quiet sim-btn" id="sim-single-btn">Single (${singleCost} ${escapeHtml(currencyLabel)})</button>
-              ${banner.summonType === 'stone' ? `<button type="button" class="btn btn-quiet sim-btn" id="sim-ticket-btn">Free Ticket 10x</button>` : ''}
-            </div>
-            <div class="sim-animation-stage" id="sim-stage">
-              <div class="sim-stage-default" id="sim-stage-placeholder">
-                <span class="pod-glyph">🛸</span>
-                <p>Ready to summon on ${escapeHtml(banner.title)}. Launch a multi or single pull!</p>
-              </div>
-              <div class="sim-stage-active" id="sim-stage-active" hidden>
-                <div class="sim-summon-tier" id="sim-tier-callout"></div>
-                <div class="sim-cards-grid" id="sim-pulled-grid"></div>
-              </div>
-            </div>
-            <div class="sim-ledger-summary" id="sim-ledger-summary">
-              <div class="sim-stat"><span>${escapeHtml(currencyLabel.toUpperCase())} USED</span><b id="sim-stones-used">0 ${escapeHtml(currencyLabel)}</b></div>
-              <div class="sim-stat"><span>SUMMONS</span><b id="sim-pull-count">0</b></div>
-              <div class="sim-stat"><span>SSRs PULLED</span><b id="sim-ssr-count">0</b></div>
-              <div class="sim-stat"><span>FEATURED PULLED</span><b id="sim-feat-count">0</b></div>
-            </div>
-            <div class="sim-save-row">
-              <button type="button" class="btn btn-quiet" id="sim-add-to-box-btn">＋ Add pulled SSRs to Box</button>
-            </div>
+          </section>
+          <div class="inspector-links">
+            ${intelLink(links.dokkandb, 'DokkanDB')}${intelLink(links.dokkaninfo, 'DokkanInfo')}${intelLink(links.dokkanfyi, 'DOKKAN.FYI')}${intelLink(links.wiki, 'Wiki')}
           </div>
         </div>
       </div>
@@ -7972,8 +7850,9 @@ function openBannerSimulatorModal(banner) {
   if (simAudioBtn) {
     simAudioBtn.addEventListener('click', () => {
       state.simAudio = !state.simAudio;
-      simAudioBtn.textContent = state.simAudio ? '🔊 Sound ON' : '🔇 Sound OFF';
-      showToast(state.simAudio ? 'Summon chime audio enabled' : 'Summon audio muted', 'info');
+      simAudioBtn.textContent = 'Sound ' + (state.simAudio ? 'on' : 'off');
+      simAudioBtn.setAttribute('aria-pressed', String(state.simAudio));
+      save();
     });
   }
 
@@ -7986,122 +7865,72 @@ function openBannerSimulatorModal(banner) {
     hydrateBannerDetailClient(banner).then(() => {
       if (!document.body.contains(backdrop)) return;
       const ratesEl = backdrop.querySelector('#modal-rates-summary');
-      if (ratesEl) {
-        const fPct = ((banner.featuredRate || 0.05) * 100).toFixed(1).replace(/\.0$/, '');
-        const uPct = ((banner.unfeaturedRate || 0.05) * 100).toFixed(1).replace(/\.0$/, '');
-        const totPct = (((banner.featuredRate || 0) + (banner.unfeaturedRate || 0)) * 100).toFixed(1).replace(/\.0$/, '');
-        ratesEl.textContent = `${fPct}% Featured · ${uPct}% Unfeatured (${totPct}% SSR)`;
-      }
+      if (ratesEl) ratesEl.textContent = bannerRatesText(banner);
       renderModalFeaturedPool(banner);
       updateProbabilityCalculator();
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      banner.detailTried = true;
+      if (document.body.contains(backdrop)) renderModalFeaturedPool(banner);
+    });
   }
 }
 
-function renderModalFeaturedPool(activeBanner) {
+function renderModalFeaturedPool(banner) {
   const poolGrid = document.getElementById('featured-pool-grid');
   const poolCountEl = document.getElementById('featured-pool-count');
   if (!poolGrid) return;
-
-  poolGrid.innerHTML = '';
-  const hasReal = Array.isArray(activeBanner.featuredUnits) && activeBanner.featuredUnits.length > 0;
-  const units = hasReal
-    ? activeBanner.featuredUnits
-    : (activeBanner.detailLoaded || (!activeBanner.sourceId && !activeBanner.wikiPage) ? generateSampleFeaturedPool() : []);
-
-  if (!units.length && !activeBanner.detailLoaded) {
-    if (poolCountEl) poolCountEl.textContent = 'Syncing pool…';
-    poolGrid.innerHTML = '<div style="grid-column:1/-1;padding:24px;text-align:center;color:var(--muted);font-size:12.5px">Loading official banner units &amp; drop rates…</div>';
+  const units = banner.featuredUnits || [];
+  if (poolCountEl) poolCountEl.textContent = units.length ? String(units.length) : '';
+  if (!units.length) {
+    const loading = !banner.detailLoaded && !banner.detailTried && (banner.sourceId || banner.wikiPage);
+    poolGrid.innerHTML = `<p class="inspector-note">${loading ? 'Loading the featured cards…' : 'No source lists the featured cards for this banner, so practice pulls show them without names.'}</p>`;
     return;
   }
-
-  if (poolCountEl) poolCountEl.textContent = `${units.length} units`;
-  const fallbackUrl = escapeHtml(intelFallbackImg());
-
-  units.forEach((u) => {
-    const card = document.createElement('div');
-    card.className = 'featured-unit-card';
-    const aid = u.assetId || (u.id ? (String(u.id).length > 6 ? String(u.id).slice(0, -1) + '0' : String(u.id)) : '1027400');
-    const imgUrl = u.imageURL || u.imageUrl || u.fallbackThumb || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${aid}_thumb/card_${aid}_thumb.png`;
-    const unitFallback = u.fallbackThumb || fallbackUrl;
-
-    card.innerHTML = `
-      <div class="featured-unit-thumb">
-        <img src="${escapeHtml(imgUrl)}" data-fallback-src="${escapeHtml(unitFallback)}" alt="${escapeHtml(u.name)}" loading="lazy">
-      </div>
-      <span class="featured-unit-type">${escapeHtml(u.type || ('ID ' + (u.id || aid)))}</span>
-      <div class="featured-unit-title" title="${escapeHtml(u.title ? `${u.name} — ${u.title}` : u.name)}">${escapeHtml(u.name || 'Featured Character')}</div>
-      <button type="button" class="featured-unit-add-btn" data-unit-id="${escapeHtml(u.id || '')}">＋ Add to Box</button>
-    `;
-
-    const imgEl = card.querySelector('img');
-    if (imgEl) {
-      imgEl.addEventListener('error', function () {
-        const fb = imgEl.getAttribute('data-fallback-src');
-        if (fb && imgEl.src !== fb) {
-          imgEl.setAttribute('data-fallback-src', fallbackUrl);
-          imgEl.src = fb;
-        } else {
-          imgEl.onerror = null;
-          imgEl.src = fallbackUrl;
-        }
-      });
-    }
-
-    const addBtn = card.querySelector('.featured-unit-add-btn');
-    if (addBtn) {
-      addBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        addFeaturedUnitToBox(u);
-      });
-    }
-    poolGrid.appendChild(card);
+  poolGrid.innerHTML = units.map((u, i) => {
+    const owned = u.id && state.box.some((c) => String(c.id) === String(u.id));
+    return `<div class="featured-unit-card">
+      <span class="featured-unit-thumb">${unitImg(u)}</span>
+      <span class="featured-unit-title"><b>${escapeHtml(u.name || 'Unnamed card')}</b><small>${escapeHtml(u.type || '')}</small></span>
+      <button type="button" class="text-btn" data-pool-add="${i}">${owned ? 'Add a copy' : 'Add to box'}</button>
+    </div>`;
+  }).join('');
+  poolGrid.querySelectorAll('[data-pool-add]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      addUnitsToBox([units[Number(btn.getAttribute('data-pool-add'))]]);
+      renderModalFeaturedPool(banner);
+    });
   });
 }
 
-function generateSampleFeaturedPool() {
-  return [
-    { id: '1027401', assetId: '1027400', name: 'Super Saiyan God Goku', type: 'LR PHY' },
-    { id: '1022781', assetId: '1022780', name: 'Goku (Kaioken)', type: 'LR STR' },
-    { id: '1024351', assetId: '1024350', name: 'Super Saiyan Goku & Vegeta', type: 'LR INT' },
-    { id: '1019801', assetId: '1019800', name: 'Super Saiyan 4 Goku', type: 'LR AGL' },
-    { id: '1020471', assetId: '1020470', name: 'Piccolo (Power Awakening)', type: 'UR TEQ' },
-    { id: '1021931', assetId: '1021930', name: 'Ultimate Gohan', type: 'UR PHY' },
-    { id: '1023771', assetId: '1023770', name: 'Gamma 1', type: 'UR STR' }
-  ];
-}
 
-function addFeaturedUnitToBox(u) {
-  const cardId = String(u.id || `feat-${Date.now()}`);
-  if (!Array.isArray(state.box)) state.box = [];
-  if (state.box.some((c) => String(c.id) === cardId)) {
-    showToast(`${u.name} is already in your box!`, 'info');
+// Adds real cards only; one already owned gains a copy instead of a second entry.
+function addUnitsToBox(units) {
+  const real = units.filter((u) => u && /^\d+$/.test(String(u.id || '')));
+  if (!real.length) {
+    showToast('No featured card in that pull to add.', 'info');
     return;
   }
-  const typeStr = u.type && /^(AGL|TEQ|INT|STR|PHY)$/i.test(u.type.split(' ').pop()) ? u.type.split(' ').pop().toUpperCase() : 'AGL';
-  const rarityStr = u.type && /LR/i.test(u.type) ? 'LR' : 'UR';
-  const aid = u.assetId || (/^[14]\d{5,7}$/.test(cardId) ? cardId.slice(0, -1) + '0' : cardId);
-  const imgUrl = u.imageURL || u.imageUrl || u.fallbackThumb || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${aid}_thumb/card_${aid}_thumb.png`;
-  const rawCard = {
-    id: cardId,
-    name: u.name || 'Featured Character',
-    title: u.title || 'Featured Summon',
-    type: typeStr,
-    rarity: rarityStr,
-    level: 1,
-    maxLevel: rarityStr === 'LR' ? 150 : 120,
-    sa: 1,
-    maxSALevel: rarityStr === 'LR' ? 20 : 10,
-    targetSA: rarityStr === 'LR' ? 20 : 10,
-    imageURL: imgUrl,
-    fallbackThumb: u.fallbackThumb || '',
-    copies: 1
-  };
-  state.box.push(typeof typed === 'function' ? typed(rawCard) : rawCard);
-  if (typeof save === 'function') save();
-  if (typeof renderStats === 'function') renderStats();
-  if (typeof renderBox === 'function') renderBox();
-  showToast(`Added ${rawCard.name} to your Character Box!`, 'success');
+  withUndo(real.length === 1 ? `${real[0].name} added to your box.` : `${real.length} cards added to your box.`, () => {
+    real.forEach((u) => {
+      const owned = state.box.find((c) => String(c.id) === String(u.id));
+      if (owned) {
+        owned.copies = Number(owned.copies || 1) + 1;
+        return;
+      }
+      const lr = /\bLR\b/i.test(u.type || '') || u.rarity === 'LR';
+      state.box.push(typed({
+        id: String(u.id),
+        name: u.name,
+        title: u.title || '',
+        type: ((u.type || '').match(/\b(AGL|TEQ|INT|STR|PHY)\b/i) || [''])[0].toUpperCase(),
+        rarity: lr ? 'LR' : 'UR',
+        imageURL: unitThumbUrl(u),
+        fallbackThumb: u.fallbackThumb || ''
+      }));
+    });
+    enrichBoxFromCatalog();
+  });
+  renderBox();
 }
 
 // --------------------------------------------------------------------------
@@ -8162,8 +7991,9 @@ function updateProbabilityCalculator() {
 // --------------------------------------------------------------------------
 
 function launchSimSummon(type = 'multi') {
-  const banner = state.selectedBanner || { featuredUnits: generateSampleFeaturedPool() };
-  const featured = banner.featuredUnits && banner.featuredUnits.length ? banner.featuredUnits : generateSampleFeaturedPool();
+  const banner = state.selectedBanner;
+  if (!banner) return;
+  const featured = banner.featuredUnits || [];
   const count = type === 'single' ? 1 : (Number(banner.multiItemsCount) > 0 ? Number(banner.multiItemsCount) : 10);
   const singleCost = Number.isFinite(Number(banner.costPerSingle)) ? Number(banner.costPerSingle) : 5;
   const multiCost = Number.isFinite(Number(banner.costPerMulti)) ? Number(banner.costPerMulti) : 50;
@@ -8188,54 +8018,36 @@ function launchSimSummon(type = 'multi') {
     let card = null;
 
     if (isSlot10 || roll < totalSsrRate) {
-      if ((isSlot10 ? Math.random() < gssrFeatRate : roll < featRate) && featured.length) {
-        const chosen = featured[Math.floor(Math.random() * featured.length)];
-        const cid = String(chosen.id || '');
-        const aid = chosen.assetId || (/^[14]\d{5,7}$/.test(cid) ? cid.slice(0, -1) + '0' : '1027400');
-        card = {
-          id: cid || ('feat-' + aid),
-          name: chosen.name,
-          rarity: (chosen.type && /LR/i.test(chosen.type)) || /LR/i.test(chosen.name || '') ? 'LR' : 'SSR',
-          isFeatured: true,
-          type: chosen.type || 'UR AGL',
-          assetId: aid,
-          imageURL: chosen.imageURL || chosen.imageUrl || chosen.fallbackThumb || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${aid}_thumb/card_${aid}_thumb.png`,
-          fallbackThumb: chosen.fallbackThumb || ''
-        };
+      if (isSlot10 ? Math.random() < gssrFeatRate : roll < featRate) {
+        const chosen = featured.length ? featured[Math.floor(Math.random() * featured.length)] : { name: 'Featured SSR', type: '' };
+        const isLr = /\bLR\b/i.test(chosen.type || '') || chosen.rarity === 'LR';
+        card = Object.assign({}, chosen, { rarity: isLr ? 'LR' : 'SSR', isFeatured: true });
         gotFeatured = true;
-        if (card.rarity === 'LR') gotLr = true;
+        if (isLr) gotLr = true;
       } else {
-        card = {
-          id: '1004381',
-          name: 'General Pool SSR',
-          rarity: 'SSR',
-          isFeatured: false,
-          type: 'SSR INT',
-          assetId: '1004380',
-          imageURL: 'https://cdn.dokkan.fyi/assets/en/character/thumb/card_1004380_thumb/card_1004380_thumb.png'
-        };
+        card = { name: 'Other SSR', rarity: 'SSR', isFeatured: false };
       }
       state.summonSession.ssrs++;
       if (card.isFeatured) state.summonSession.featured++;
     } else if (roll < srCutoff) {
-      card = { name: 'SR Warrior', rarity: 'SR', isFeatured: false, type: 'SR TEQ', assetId: '1001400', imageURL: 'https://cdn.dokkan.fyi/assets/en/character/thumb/card_1001400_thumb/card_1001400_thumb.png' };
+      card = { name: 'SR card', rarity: 'SR', isFeatured: false };
     } else {
-      card = { name: 'Rare Fighter', rarity: 'R', isFeatured: false, type: 'R STR', assetId: '1000010', imageURL: 'https://cdn.dokkan.fyi/assets/en/character/thumb/card_1000010_thumb/card_1000010_thumb.png' };
+      card = { name: 'R card', rarity: 'R', isFeatured: false };
     }
     pulled.push(card);
   }
 
   let tier = 'standard';
-  let tierText = 'Space Pods · Standard Animation';
+  let tierText = 'No SSR this time.';
   if (gotLr) {
     tier = 'vegito';
-    tierText = '✦ VEGITO BLUE! Guaranteed LR Summon Animation! ✦';
+    tierText = 'VEGITO BLUE! Guaranteed LR';
   } else if (gotFeatured) {
     tier = 'god';
-    tierText = '★ Super Saiyan God! Featured SSR! ★';
+    tierText = 'Super Saiyan God! Featured SSR!';
   } else if (pulled.some((p) => p.rarity === 'SSR')) {
     tier = 'ssj3';
-    tierText = '⚡ Super Saiyan 3! SSR Confirmed! ⚡';
+    tierText = 'Super Saiyan 3! SSR confirmed';
   }
 
   playSummonChime(tier);
@@ -8258,37 +8070,11 @@ function renderSimStage(cards, tier, tierText) {
   }
 
   if (grid) {
-    grid.innerHTML = '';
-    const fallbackUrl = escapeHtml(intelFallbackImg());
-    cards.forEach((c) => {
-      const cardEl = document.createElement('div');
-      const isLr = c.rarity === 'LR';
-      const isSsr = c.rarity === 'SSR';
-      cardEl.className = `sim-pulled-card ${isLr ? 'rarity-lr' : isSsr ? 'rarity-ssr' : ''}`;
-      const imgUrl = c.imageURL || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${c.assetId}_thumb/card_${c.assetId}_thumb.png`;
-
-      cardEl.innerHTML = `
-        <div class="sim-pulled-thumb">
-          <img src="${escapeHtml(imgUrl)}" data-fallback-src="${escapeHtml(c.fallbackThumb || fallbackUrl)}" alt="${escapeHtml(c.name)}" loading="lazy">
-        </div>
-        <div class="sim-card-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</div>
-        <div class="sim-card-rarity" style="color:${isLr ? '#ffd86b' : isSsr ? '#ffb948' : '#8fa0be'}">${escapeHtml(c.rarity)}</div>
-      `;
-      const imgEl = cardEl.querySelector('img');
-      if (imgEl) {
-        imgEl.addEventListener('error', function () {
-          const fb = imgEl.getAttribute('data-fallback-src');
-          if (fb && imgEl.src !== fb) {
-            imgEl.setAttribute('data-fallback-src', fallbackUrl);
-            imgEl.src = fb;
-          } else {
-            imgEl.onerror = null;
-            imgEl.src = fallbackUrl;
-          }
-        });
-      }
-      grid.appendChild(cardEl);
-    });
+    grid.innerHTML = cards.map((c) => `
+      <div class="sim-pulled-card rarity-${c.rarity.toLowerCase()}${c.isFeatured ? ' is-featured' : ''}" title="${escapeHtml(c.name)}">
+        <span class="sim-pulled-thumb">${unitImg(c) || escapeHtml(c.rarity)}</span>
+        <span class="sim-card-name">${escapeHtml(c.name)}</span>
+      </div>`).join('');
   }
 
   state.summonSession.lastPulled = cards;
@@ -8316,126 +8102,49 @@ function resetSimSummon() {
   if (placeholder) placeholder.hidden = false;
   if (activeStage) activeStage.hidden = true;
   updateSummonSimulatorSummary();
-  showToast('Summon simulator session reset.', 'info');
 }
 
 function addPulledSsrsToBox() {
-  const cards = state.summonSession.lastPulled || [];
-  const ssrs = cards.filter((c) => c.rarity === 'SSR' || c.rarity === 'LR');
-  if (!ssrs.length) {
-    showToast('No SSRs or LRs in your last summon to add.', 'info');
-    return;
-  }
-  if (!Array.isArray(state.box)) state.box = [];
-  let addedCount = 0;
-  ssrs.forEach((c) => {
-    const cardId = String(c.id || `pulled-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
-    const typeStr = c.type && /^(AGL|TEQ|INT|STR|PHY)$/i.test(c.type.split(' ').pop()) ? c.type.split(' ').pop().toUpperCase() : 'AGL';
-    const rawCard = {
-      id: cardId,
-      name: c.name,
-      title: c.isFeatured ? 'Featured Pull' : 'Summon Simulator Pull',
-      type: typeStr,
-      rarity: c.rarity,
-      level: 1,
-      maxLevel: c.rarity === 'LR' ? 150 : 120,
-      sa: 1,
-      maxSALevel: c.rarity === 'LR' ? 20 : 10,
-      targetSA: c.rarity === 'LR' ? 20 : 10,
-      imageURL: c.imageURL || c.fallbackThumb || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${c.assetId}_thumb/card_${c.assetId}_thumb.png`,
-      fallbackThumb: c.fallbackThumb || '',
-      copies: 1
-    };
-    state.box.push(typeof typed === 'function' ? typed(rawCard) : rawCard);
-    addedCount++;
-  });
-  if (typeof save === 'function') save();
-  if (typeof renderStats === 'function') renderStats();
-  if (typeof renderBox === 'function') renderBox();
-  showToast(`Added ${addedCount} pulled unit(s) straight to your Character Box!`, 'success');
+  addUnitsToBox((state.summonSession.lastPulled || []).filter((c) => c.isFeatured));
+  if (state.selectedBanner) renderModalFeaturedPool(state.selectedBanner);
 }
 
 // --------------------------------------------------------------------------
 // NEWS & SCHEDULE VIEW
 // --------------------------------------------------------------------------
 
+const NEWS_KINDS = { maintenance: 'Maintenance', ddl: 'Release', celebration: 'Celebration', news: 'News' };
+
 function renderNewsView() {
   const intel = state.intelData || {};
   const schedule = Array.isArray(intel.schedule) ? intel.schedule : [];
   const news = Array.isArray(intel.news) ? intel.news : [];
-  const activeRegionLabel = (state.region || 'global').toUpperCase();
+  const row = (item, when, body) => `
+    <article class="news-card-item">
+      <div class="news-when tabular"><b>${escapeHtml(when)}</b><span>${escapeHtml(NEWS_KINDS[item.kind] || 'News')}</span></div>
+      <div><h3 class="news-card-title">${escapeHtml(item.title)}</h3>${body ? `<p class="news-card-body">${escapeHtml(body)}</p>` : ''}</div>
+      ${intelLink(item.sourceUrl, item.sourceName || 'Source')}
+    </article>`;
+  const nothing = (text) => `<p class="inspector-note">${text}</p>`;
 
   const scheduleGrid = document.getElementById('schedule-cards-grid');
   if (scheduleGrid) {
-    scheduleGrid.innerHTML = '';
-    const items = schedule.length ? schedule : generateSampleSchedule();
-    items.forEach((item) => {
-      const card = document.createElement('div');
-      card.className = 'schedule-card';
-      const timerLabel = item.timer || (item.endsAt
-        ? formatIntelCountdown(item.endsAt, 'Active')
-        : item.startsAt
-          ? 'Drops ' + formatIntelCountdown(item.startsAt, 'Soon')
-          : 'Campaign');
-      const isActive = item.active || /active|now|left/i.test(timerLabel);
-
-      card.innerHTML = `
-        <div class="schedule-top">
-          <span class="schedule-timer ${isActive ? 'active-now' : ''}">${escapeHtml(timerLabel)}</span>
-          <span class="badge-pill">${escapeHtml((item.region || activeRegionLabel).toUpperCase())}</span>
-        </div>
-        <h3 class="schedule-title">${escapeHtml(item.title)}</h3>
-        <p class="schedule-sub">${escapeHtml(item.description || item.sourceName || 'Campaign event and upcoming release schedule.')}</p>
-        ${item.sourceUrl ? `<a href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer" style="margin-top:8px;font-size:11.5px;color:#63a8ff;text-decoration:none">Open source ↗</a>` : ''}
-      `;
-      scheduleGrid.appendChild(card);
-    });
+    scheduleGrid.innerHTML = schedule.map((item) => {
+      const starts = item.startsAt ? new Date(item.startsAt) : null;
+      const when = starts && starts.getTime() > Date.now()
+        ? starts.toLocaleDateString([], { day: 'numeric', month: 'short' })
+        : item.endsAt ? formatIntelCountdown(item.endsAt, 'On now') : starts ? 'Out now' : 'On now';
+      return row(item, when, item.description || '');
+    }).join('') || nothing(intel.lastUpdated ? 'Nothing is scheduled right now.' : 'Press Update to load campaigns and release dates.');
   }
-
   const newsFeed = document.getElementById('news-feed-list');
   if (newsFeed) {
-    newsFeed.innerHTML = '';
-    const newsItems = news.length ? news : generateSampleNews();
-    newsItems.forEach((n) => {
-      const card = document.createElement('div');
-      card.className = 'news-card-item';
-      const tag = (n.tag || n.kind || 'UPDATE').toUpperCase();
-      const dateStr = n.date || (n.publishedAt ? new Date(n.publishedAt).toLocaleDateString() : (n.sourceName || 'Recent'));
-      card.innerHTML = `
-        <div class="news-header-line">
-          <span class="news-tag">${escapeHtml(tag)}</span>
-          <span class="news-date">${escapeHtml(dateStr)}</span>
-        </div>
-        <h3 class="news-card-title">${escapeHtml(n.title)}</h3>
-        <p class="news-card-body">${escapeHtml(n.body || n.summary || n.description || 'Official game maintenance and data download announcement.')}</p>
-        ${n.sourceUrl ? `<a href="${escapeHtml(n.sourceUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11.5px;color:#ffd86b;text-decoration:none">Read announcement ↗</a>` : ''}
-      `;
-      newsFeed.appendChild(card);
-    });
-  }
-
-  const sourceBadge = document.getElementById('sync-active-source-badge');
-  const timeBadge = document.getElementById('sync-last-time-badge');
-  const oracleBadge = document.getElementById('sync-oracle-status-badge');
-
-  if (sourceBadge) sourceBadge.textContent = intel.source && intel.source !== 'offline-empty' ? intel.source : 'Web Fallback Ready';
-  if (timeBadge) timeBadge.textContent = intel.lastUpdated ? new Date(intel.lastUpdated).toLocaleTimeString() : 'Not synced yet';
-  if (oracleBadge) {
-    oracleBadge.textContent = state.oracleFeedUrl ? 'Configured (' + state.oracleFeedUrl.replace(/^https?:\/\//, '').split(':')[0] + ')' : 'Not configured (using Web)';
+    newsFeed.innerHTML = news.map((n) => row(n, n.date || (n.publishedAt ? new Date(n.publishedAt).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Recent'), n.body || n.summary || n.description || '')).join('')
+      || nothing(intel.lastUpdated ? 'No announcements came back. They need the Windows app or a feed server; DOKKAN.FYI does not answer browsers directly.' : 'Press Update to load announcements.');
   }
 }
 
-function generateSampleSchedule() {
-  return [
-    { title: 'Click "Update Intel" to scan live campaigns', timer: 'Ready', description: 'Fetches live campaign end timers, upcoming banners, and new card DDL schedule from Oracle Cloud or Web.' }
-  ];
-}
 
-function generateSampleNews() {
-  return [
-    { title: 'Live Bulletin Ready', tag: 'SYNC', date: 'Click Update Intel', body: 'Press "Update Intel" in the topbar or "Refresh news" above to load the latest announcements and data downloads.' }
-  ];
-}
 
 // --------------------------------------------------------------------------
 // ORACLE CLOUD & WEB SYNC CONFIGURATION MODAL
@@ -8449,43 +8158,27 @@ function openOracleConfigModal() {
   const currentToken = state.oracleFeedToken || '';
   const currentSource = state.intelSyncSource || 'auto';
 
+  const option = (value, label) => `<option value="${value}" ${currentSource === value ? 'selected' : ''}>${label}</option>`;
   const modal = document.createElement('div');
   modal.className = 'modal-backdrop';
   modal.innerHTML = `
-    <div class="oracle-modal-box" role="dialog" aria-labelledby="oracle-modal-title">
-      <div class="oracle-modal-head">
-        <h2 id="oracle-modal-title">☁ Oracle Cloud &amp; Web Sync</h2>
-        <button type="button" class="icon-btn" id="oracle-modal-close" aria-label="Close">×</button>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="oracle-modal-title">
+      <div class="modal-head">
+        <div><h2 id="oracle-modal-title">Update settings</h2><p>Update works without changing anything here.</p></div>
+        <button type="button" class="icon-btn" id="oracle-modal-close" aria-label="Close">${icon('x')}</button>
       </div>
-      <p style="font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px">
-        Configure your self-hosted Oracle Cloud Compute instance for live Dokkan web scans, or use the instant Web Fallback.
-      </p>
-
-      <div class="oracle-field-group">
-        <label for="oracle-server-url">ORACLE CLOUD FEED SERVER URL</label>
-        <input type="url" id="oracle-server-url" placeholder="http://129.153.xx.xx:43880" value="${escapeHtml(currentUrl)}">
-        <div class="oracle-help-text">Leave blank if you prefer updating directly via the built-in Web Fallback.</div>
-      </div>
-
-      <div class="oracle-field-group">
-        <label for="oracle-server-token">API SECURITY TOKEN (OPTIONAL)</label>
-        <input type="password" id="oracle-server-token" placeholder="Optional pre-shared secret token" value="${escapeHtml(currentToken)}">
-      </div>
-
-      <div class="oracle-field-group">
-        <label for="oracle-sync-mode">PREFERRED UPDATE SOURCE</label>
-        <select id="oracle-sync-mode">
-          <option value="auto" ${currentSource === 'auto' ? 'selected' : ''}>Auto (Oracle Cloud with Web Fallback)</option>
-          <option value="web" ${currentSource === 'web' ? 'selected' : ''}>Web Fallback Only (Direct / Web Proxy / Wiki API)</option>
-          <option value="oracle" ${currentSource === 'oracle' ? 'selected' : ''}>Oracle Cloud Server Only</option>
-        </select>
-      </div>
-
-      <div id="oracle-ping-container"></div>
-
-      <div class="oracle-modal-actions">
-        <button type="button" class="btn btn-quiet" id="oracle-test-btn">Test connection</button>
-        <button type="button" class="btn btn-primary" id="oracle-save-btn">Save &amp; Sync Now</button>
+      <div class="modal-content">
+        <label class="edit-field"><span>Where to get updates</span>
+          <select id="oracle-sync-mode">${option('auto', 'My feed server first, then the web')}${option('web', 'The web only')}${option('oracle', 'My feed server only')}</select></label>
+        <label class="edit-field"><span>Feed server address (optional)</span>
+          <input type="url" id="oracle-server-url" placeholder="http://129.153.xx.xx:43880" value="${escapeHtml(currentUrl)}"></label>
+        <label class="edit-field"><span>Access token (optional)</span>
+          <input type="password" id="oracle-server-token" autocomplete="off" value="${escapeHtml(currentToken)}"></label>
+        <div id="oracle-ping-container" role="status"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-quiet" id="oracle-test-btn">Test the server</button>
+          <button type="button" class="btn btn-primary" id="oracle-save-btn">Save and update</button>
+        </div>
       </div>
     </div>
   `;
@@ -8508,22 +8201,22 @@ function openOracleConfigModal() {
   testBtn.addEventListener('click', async () => {
     const url = modal.querySelector('#oracle-server-url').value.trim();
     if (!url) {
-      pingContainer.innerHTML = '<div class="oracle-ping-result success">✓ Web Fallback is always active and ready.</div>';
+      pingContainer.innerHTML = '<p class="oracle-ping-result">Enter an address first.</p>';
       return;
     }
-    pingContainer.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:8px">Pinging server…</div>';
+    pingContainer.innerHTML = '<p class="oracle-ping-result">Checking…</p>';
     try {
       const start = performance.now();
       const testUrl = `${url.replace(/\/+$/, '')}/api/intel/health`;
       const res = await createTimeoutFetch(testUrl, {}, 4000);
       const elapsed = Math.round(performance.now() - start);
       if (res.ok) {
-        pingContainer.innerHTML = `<div class="oracle-ping-result success">✓ Online (${elapsed}ms) — Oracle Feed server reachable!</div>`;
+        pingContainer.innerHTML = `<p class="oracle-ping-result success">The server answered in ${elapsed} ms.</p>`;
       } else {
-        pingContainer.innerHTML = `<div class="oracle-ping-result fail">⚠ Server replied with HTTP ${res.status}. Check firewall/port.</div>`;
+        pingContainer.innerHTML = `<p class="oracle-ping-result fail">The server answered with error ${res.status}.</p>`;
       }
     } catch (e) {
-      pingContainer.innerHTML = `<div class="oracle-ping-result fail">✕ Connection timed out. Make sure port 43880 is open in Oracle Cloud ingress rules.</div>`;
+      pingContainer.innerHTML = '<p class="oracle-ping-result fail">No answer. Check the address, and that port 43880 is open on the server.</p>';
     }
   });
 
@@ -8538,7 +8231,6 @@ function openOracleConfigModal() {
     if (typeof save === 'function') save();
 
     close();
-    showToast('Saved sync configuration. Checking for live updates…', 'info');
     await syncLiveIntel({ force: true, silent: false });
   });
 }
@@ -8554,17 +8246,20 @@ function wireLiveIntelEvents() {
   };
 
   bindClick('intel-update-btn', function () { syncLiveIntel({ force: true }); });
-  bindClick('region-switch', toggleRegion);
   bindClick('oracle-config-open', openOracleConfigModal);
-  bindClick('sync-open-config-btn', openOracleConfigModal);
+  document.querySelectorAll('[data-region]').forEach((btn) => {
+    btn.addEventListener('click', () => setRegion(btn.getAttribute('data-region')));
+  });
 
   const eventsCatPills = document.getElementById('events-category-pills');
   if (eventsCatPills) {
     eventsCatPills.addEventListener('click', (e) => {
       const chip = e.target.closest('.filter-chip');
       if (!chip) return;
-      eventsCatPills.querySelectorAll('.filter-chip').forEach((c) => c.classList.remove('active'));
-      chip.classList.add('active');
+      eventsCatPills.querySelectorAll('.filter-chip').forEach((c) => {
+        c.classList.toggle('active', c === chip);
+        c.setAttribute('aria-pressed', String(c === chip));
+      });
       currentEventCategory = chip.getAttribute('data-event-cat') || 'all';
       renderEventsView();
     });
@@ -8578,11 +8273,8 @@ function wireLiveIntelEvents() {
     });
   }
 
-  bindClick('events-force-refresh', function () { syncLiveIntel({ force: true }); });
   bindClick('events-empty-trigger', function () { syncLiveIntel({ force: true }); });
-  bindClick('banners-force-refresh', function () { syncLiveIntel({ force: true }); });
   bindClick('banners-empty-refresh-btn', function () { syncLiveIntel({ force: true }); });
-  bindClick('news-force-refresh', function () { syncLiveIntel({ force: true }); });
 
   const bannersCatTabs = document.getElementById('banners-category-tabs');
   if (bannersCatTabs) {
@@ -8602,32 +8294,11 @@ function wireLiveIntelEvents() {
     });
   }
 
-  const toggleActiveOnly = function (e) {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    state.bannerActiveOnly = !(state.bannerActiveOnly !== false);
-    renderBannersView();
-  };
-
-  const activeOnlyWrap = document.getElementById('banners-active-only-wrap');
-  const bannersActiveSwitch = document.getElementById('banners-active-only');
-
-  if (activeOnlyWrap) {
-    activeOnlyWrap.addEventListener('click', toggleActiveOnly);
-    activeOnlyWrap.addEventListener('keydown', (e) => {
-      if (e.key === ' ' || e.key === 'Enter') {
-        toggleActiveOnly(e);
-      }
-    });
-  } else if (bannersActiveSwitch) {
-    bannersActiveSwitch.addEventListener('click', toggleActiveOnly);
-  }
-  if (bannersActiveSwitch && activeOnlyWrap) {
-    bannersActiveSwitch.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleActiveOnly(e);
+  const activeOnly = document.getElementById('banners-active-only');
+  if (activeOnly) {
+    activeOnly.addEventListener('change', () => {
+      state.bannerActiveOnly = activeOnly.checked;
+      renderBannersView();
     });
   }
 
@@ -8647,9 +8318,12 @@ var totalLevels=queue.reduce(function(n,c){
 var totalSA=queue.reduce(function(n,c){
   return n+Math.max(0,Number(c.targetSA||maxSA(c))-Number(c.sa));
 },0);
-$('#training-summary').innerHTML='<div class="summary-tile"><span class="summary-icon">↗</span><span class="summary-copy"><small>CARDS TO TRAIN</small><b>'+queue.length+'</b></span></div><div class="summary-tile"><span class="summary-icon mint">⚑</span><span class="summary-copy"><small>LEVELS LEFT</small><b>'+totalLevels.toLocaleString()+'</b></span></div><div class="summary-tile"><span class="summary-icon amber">✦</span><span class="summary-copy"><small>SA LEVELS LEFT</small><b>'+totalSA.toLocaleString()+'</b></span></div>';
+$('#training-summary').innerHTML=queue.length
+  ? '<b>'+queue.length+'</b> '+(queue.length===1?'card':'cards')+' below target. <b>'+totalLevels.toLocaleString()+'</b> levels and <b>'+totalSA.toLocaleString()+'</b> Super Attack levels to go.'
+  : '';
 var sort=$('#training-sort').value;
 queue.sort(function(a,b){
+  if(sort==='name')return String(a.name).localeCompare(String(b.name));
   if(sort==='level')return (maxLevel(b)-b.level)-(maxLevel(a)-a.level);
 if(sort==='sa')return (Number(b.targetSA||maxSA(b))-b.sa)-(Number(a.targetSA||maxSA(a))-a.sa);
 var pa=(maxLevel(a)-a.level)/maxLevel(a)+(Number(a.targetSA||maxSA(a))-a.sa)/maxSA(a);
@@ -8659,16 +8333,21 @@ return pb-pa;
 $('#upgrade-list').innerHTML=queue.map(function(c){
   var ll=Math.max(0,maxLevel(c)-Number(c.level)),sa=Math.max(0,Number(c.targetSA||maxSA(c))-Number(c.sa));
 var farmUrl='https://www.google.com/search?q='+encodeURIComponent('Dokkan Battle '+c.name+' farmable Super Attack stage');
-return '<div class="upgrade-row">'+art(c,'upgrade-unit-art')+'<div class="upgrade-copy"><b>'+esc(c.name)+'</b><small>'+esc(c.title||c.rarity+' '+c.type)+' · '+esc(c.rarity)+' '+esc(c.type)+'</small><div class="upgrade-progress"><i style="width:'+progress(c)+'%"></i></div></div><div class="upgrade-metric">LEVELS LEFT<b>'+ll+'</b></div><div class="upgrade-metric">SA LEFT<b>'+sa+'</b></div><div class="upgrade-metric">TARGET<b>LV '+maxLevel(c)+' / SA '+esc(c.targetSA||maxSA(c))+'</b></div><a class="queue-action" href="'+farmUrl+'" target="_blank" rel="noreferrer">Find SA source ↗</a><button class="queue-action" data-open-card="'+esc(c.id)+'">Edit plan</button></div>';
-}).join('') || '<div class="synergy-empty">Your box is empty or every card has reached its level and SA target.</div>';
+var goals=[];
+if(ll)goals.push('<b>'+ll+'</b> '+(ll===1?'level':'levels'));
+if(sa)goals.push('<b>'+sa+'</b> SA '+(sa===1?'level':'levels'));
+return '<div class="upgrade-row">'+art(c,'upgrade-unit-art')+'<div class="upgrade-copy"><b>'+esc(c.name)+'</b><small>'+esc(c.title||'')+'</small><small class="upgrade-type type-'+esc(String(c.type).toLowerCase())+'">'+esc(c.rarity)+' '+esc(c.type)+'</small></div><div class="upgrade-metric tabular"><span>'+goals.join(', ')+' left</span><div class="upgrade-progress"><i style="width:'+progress(c)+'%"></i></div></div><div class="upgrade-actions"><button type="button" class="btn btn-quiet" data-open-card="'+esc(c.id)+'">Update</button><a class="text-btn" href="'+farmUrl+'" target="_blank" rel="noopener noreferrer">Find SA stage '+icon('external-link')+'</a></div></div>';
+}).join('') || (state.box.length
+  ? '<div class="synergy-empty"><b>Nothing left to train.</b><p>Every card has reached its level and Super Attack target.</p></div>'
+  : '<div class="synergy-empty"><b>Your box is empty.</b><p>Add cards on the Box page and they will queue up here.</p></div>');
 $('#materials-list').innerHTML=materialRows();
 }
 function materialRows() {
-  var items=[['trainingItems','Training items','Level targets in your queue'],['trainingLocations','Training locations','Training area items / Zeni'],['grandKais','Grand Kais','For levels that cannot be farmed'],['awakeningMedals','Awakening medals','Set a count for your next awakenings']];
-return items.map(function(x){
-  var v=Number(state.resources[x[0]]||0);
-return '<div class="material-row"><span class="material-icon">'+({'trainingItems':'◈','trainingLocations':'⌖','grandKais':'✦','awakeningMedals':'◇'}[x[0]])+'</span><span><b>'+esc(x[1])+'</b><small>'+esc(x[2])+'</small></span><input class="material-qty" type="number" min="0" value="'+v+'" data-resource="'+x[0]+'" aria-label="'+esc(x[1])+' quantity"></div>';
-}).join('');
+  var items=[['trainingItems','Training items'],['trainingLocations','Training locations'],['grandKais','Grand Kais'],['awakeningMedals','Awakening medals']];
+  return items.map(function(x){
+    var v=Number(state.resources[x[0]]||0);
+    return '<label class="material-row"><span>'+esc(x[1])+'</span><input class="material-qty" type="number" min="0" value="'+v+'" data-resource="'+x[0]+'"></label>';
+  }).join('');
 }
 function initTeamFromUrl() {
   var params = new URLSearchParams(location.search), encoded = params.get('team');
@@ -8676,6 +8355,14 @@ function initTeamFromUrl() {
   try {
     var d = JSON.parse(decodeURIComponent(escape(atob(encoded))));
     var ids = d.ids || d.team || [];
+    // The link replaces the board, so keep what was on it.
+    if (state.team.some(Boolean) || state.friend || state.subLeader) {
+      state.savedTeams.push({
+        name: (state.teamName || 'Untitled team') + ' (before shared link)',
+        team: state.team.slice(), friend: state.friend, subLeader: state.subLeader,
+        teamMode: state.teamMode, supportMemory: state.supportMemory, savedAt: new Date().toISOString()
+      });
+    }
     state.team = ids.map(function (id) {
       return id ? String(id) : null;
     }).slice(0, 6);
@@ -8685,10 +8372,14 @@ function initTeamFromUrl() {
     state.subLeader = d.subLeader || null;
     state.teamMode = d.mode === 'clash' ? 'clash' : 'standard';
     state.supportMemory = d.supportMemory || null;
-    toast('Team slots loaded from the shared link.');
+    state.view = 'team';
+    toast('Shared team loaded. Your previous team is in Saved teams.', 'ok');
   } catch (_) {
-    toast('Could not read that team link.', 'error');
+    toast('That team link could not be read.', 'error');
   }
+  // Drop the parameter, or every reload would overwrite the board again.
+  params.delete('team');
+  history.replaceState(null, document.title, location.pathname + (params.toString() ? '?' + params.toString() : ''));
 }
 function initSenzuAddFromUrl() {
   var params=new URLSearchParams(location.search),refMode=params.has('senzuRef'),encoded=params.get(refMode?'senzuRef':'senzuAdd');
@@ -8767,6 +8458,12 @@ history.replaceState(null,document.title,location.pathname+(params.toString()?'?
 }
   }
 function init() {
+  // Wired first so the update buttons work even if something later in startup fails.
+  initLiveIntelState();
+  wireLiveIntelEvents();
+  if (storedStateUnreadable) toast('Your saved box could not be read. The original text was kept in browser storage, and nothing was deleted.', 'error');
+  var hashView = location.hash.slice(1);
+  if (VIEW_TITLES[hashView]) state.view = hashView;
   initTeamFromUrl();
 initSenzuRefsFromUrl();
 initSenzuAddFromUrl();
@@ -8779,7 +8476,7 @@ Object.keys(visualRefs).forEach(function(id){
 });
 }
 var portableSeedStatus=(typeof hydrateFromPortableSeed==='function')?hydrateFromPortableSeed():{applied:false,pending:false};
-if(state.dismissRibbon)$('#data-ribbon').hidden=true;
+if(state.dismissRibbon||state.box.length)$('#data-ribbon').hidden=true;
 enrichBoxFromCatalog();
 save();
 renderBox();
@@ -8792,9 +8489,9 @@ if(portableSeedStatus.applied){
   var banner=document.createElement('div');
   banner.className='data-ribbon portable-seed-banner';
   banner.id='portable-seed-banner';
-  banner.innerHTML='<span class="ribbon-icon">◈</span><span><b>Shared Senzu snapshot detected.</b> This file includes '+seedBox.length+' character'+(seedBox.length===1?'':'s')+(Array.isArray(sb.savedTeams)&&sb.savedTeams.length?' and '+sb.savedTeams.length+' saved team'+(sb.savedTeams.length===1?'':'s'):'')+'. Keep your local box, merge new cards, or load the shared box?</span><span class="seed-banner-actions"><button type="button" class="btn btn-quiet" id="seed-merge-btn">Merge new</button><button type="button" class="btn btn-primary" id="seed-replace-btn">Load shared</button><button type="button" class="icon-btn" id="seed-dismiss-btn" aria-label="Dismiss">×</button></span>';
+  banner.innerHTML='<span><b>This file came with a box.</b> It holds '+seedBox.length+' character'+(seedBox.length===1?'':'s')+(Array.isArray(sb.savedTeams)&&sb.savedTeams.length?' and '+sb.savedTeams.length+' saved team'+(sb.savedTeams.length===1?'':'s'):'')+'. Your own box is untouched so far.</span><span class="seed-banner-actions"><button type="button" class="btn btn-quiet" id="seed-merge-btn">Add the missing cards</button><button type="button" class="btn btn-primary" id="seed-replace-btn">Replace my box</button><button type="button" class="icon-btn" id="seed-dismiss-btn" aria-label="Dismiss">'+icon('x')+'</button></span>';
   var boxView=$('#view-box');
-  if(boxView)boxView.insertBefore(banner,boxView.querySelector('.stats-row'));
+  if(boxView)boxView.insertBefore(banner,boxView.firstChild);
   var markSeedHandled=function(){
     state._appliedPortableExports=Array.isArray(state._appliedPortableExports)?state._appliedPortableExports:[];
     if(pendingSeed.exportId&&state._appliedPortableExports.indexOf(pendingSeed.exportId)<0)state._appliedPortableExports.push(pendingSeed.exportId);
@@ -8818,6 +8515,7 @@ if(portableSeedStatus.applied){
     toast('Merged '+added+' new card'+(added===1?'':'s')+' from shared snapshot.','ok');
   };
   $('#seed-replace-btn').onclick=function(){
+    withUndo('Shared box loaded.',function(){
     state.box=seedBox.map(typed);
     state.team=Array.isArray(sb.team)?sb.team.slice(0,6):[null,null,null,null,null,null];
     while(state.team.length<6)state.team.push(null);
@@ -8830,10 +8528,9 @@ if(portableSeedStatus.applied){
     state.resources=sb.resources?Object.assign({},sb.resources):{};
     markSeedHandled();
     enrichBoxFromCatalog();
-    save();
+    });
     renderBox();
     renderTeam();
-    toast('Loaded shared Senzu box and teams.','ok');
   };
   $('#seed-dismiss-btn').onclick=function(){
     markSeedHandled();
@@ -8845,30 +8542,33 @@ $$('.nav-item[data-view]').forEach(function(b){
   setView(b.dataset.view);
 };
 });
-$('#add-unit').onclick=openAddModal;
-    // These optional empty-state actions are not present in the current HTML.
-    // Guard them so one missing optional element cannot abort app initialization.
-    var emptyImport=$('#empty-import');
-if(emptyImport)emptyImport.onclick=openImport;
-$('#import-nav').onclick=openImport;
-$('#export-nav').onclick=openExport;
-var emptyCatalog=$('#empty-catalog');
-if(emptyCatalog)emptyCatalog.onclick=function(){
-  loadCatalog(false);
+var bindAll=function(sel,ev,fn){
+  $$(sel).forEach(function(el){ el.addEventListener(ev,fn); });
 };
-$('#catalog-load').onclick=function(){
-  loadCatalog(false);
-};
-$('#ribbon-dismiss').onclick=function(){
+bindAll('#add-unit','click',openAddModal);
+bindAll('#import-nav,#empty-import,#box-import','click',openImport);
+bindAll('#export-nav,#box-export','click',openExport);
+bindAll('#catalog-load','click',function(){ loadCatalog(false); });
+bindAll('#ribbon-dismiss','click',function(){
   state.dismissRibbon=true;
-$('#data-ribbon').hidden=true;
-save();
-};
-$('#box-search').oninput=renderBox;
-$('#box-sort').onchange=renderBox;
+  $('#data-ribbon').hidden=true;
+  save();
+});
+var radarEl=$('#box-radar');
+if(radarEl)radarEl.addEventListener('click',function(e){
+  var blip=e.target.closest('[data-card-id]');
+  if(blip){ openDetails(blip.dataset.cardId); return; }
+  var sector=e.target.closest('[data-radar-type]');
+  if(!sector)return;
+  state.filters.type=state.filters.type===sector.dataset.radarType?'':sector.dataset.radarType;
+  renderBox();
+  save();
+});
+bindAll('#box-search','input',renderBox);
+bindAll('#box-sort','change',renderBox);
 $$('[data-filter-type]').forEach(function(b){
   b.onclick=function(){
-    state.filters.type=b.dataset.filterType||'';
+    state.filters.type=state.filters.type===b.dataset.filterType?'':(b.dataset.filterType||'');
     renderBox();
     save();
   };
@@ -8890,12 +8590,14 @@ $$('[data-filter-rarity]').forEach(function(b){
     };
   }
 });
-$('#filter-clear').onclick=function(){
+bindAll('#filter-clear','click',function(){
   state.filters={
   type:'',class:'',rarity:'',progress:''};
+var search=$('#box-search');
+if(search)search.value='';
 renderBox();
 save();
-};
+});
 $$('.view-toggle button').forEach(function(b){
   b.onclick=function(){
   state.layout=b.dataset.layout;
@@ -8919,11 +8621,13 @@ if(card){
 }
 else openDetails(card.dataset.cardId);
 }});
-$('#select-team-mode').onclick=function(){
+bindAll('#select-team-mode','click',function(){
   teamSelectMode=!teamSelectMode;
-this.innerHTML=teamSelectMode?'Done selecting <span>✓</span>':'Select for team <span>↗</span>';
-toast(teamSelectMode?'Select a box card to place it in the next open team slot.':'Team selection mode closed.');
-};
+this.textContent=teamSelectMode?'Done':'Pick for team';
+this.setAttribute('aria-pressed',String(teamSelectMode));
+$('#card-grid').classList.toggle('is-picking',teamSelectMode);
+if(teamSelectMode)toast('Click a card to put it in the next open team slot.');
+});
 var nameInput = $('#team-name-input');
 if (nameInput) {
   nameInput.addEventListener('input', function () {
@@ -8942,7 +8646,7 @@ $$('[data-team-mode]').forEach(function (btn) {
     hoverLinkTooltipEdge = null;
     save();
     renderTeam();
-    toast(nextMode === 'clash' ? 'Switched to Ultimate Clash mode (Sub-Leader).' : 'Switched to Standard mode (Friend Lead).', 'ok');
+    toast(nextMode === 'clash' ? 'Ultimate Clash: the second leader is your own card.' : 'Standard: the second leader is a friend.', 'ok');
   };
 });
 
@@ -9009,7 +8713,7 @@ if (teamSlotsEl) {
     suppressPickClickUntil = Date.now() + 260;
     save();
     renderTeam();
-    toast(hadTargetUnit ? 'Swapped slot positions.' : 'Moved unit to slot.', 'ok');
+    toast(hadTargetUnit ? 'Cards swapped.' : 'Card moved.', 'ok');
     return true;
   };
 
@@ -9207,14 +8911,14 @@ if (teamSlotsEl) {
       var sk = swp.dataset.swapKey;
       if (swapSourceSlot === null) {
         swapSourceSlot = sk;
-        toast('Select another slot on the board to swap positions.');
+        toast('Now pick the slot to swap it with.');
       } else if (String(swapSourceSlot) === sk) {
         swapSourceSlot = null;
       } else {
         swapTeamSlots(swapSourceSlot, sk);
         swapSourceSlot = null;
         save();
-        toast('Rotation slots swapped.', 'ok');
+        toast('Cards swapped.', 'ok');
       }
       renderTeam();
       return;
@@ -9229,7 +8933,7 @@ if (teamSlotsEl) {
         swapSourceSlot = null;
         save();
         renderTeam();
-        toast('Rotation slots swapped.', 'ok');
+        toast('Cards swapped.', 'ok');
         return;
       }
       swapSourceSlot = null;
@@ -9292,16 +8996,17 @@ var closeMoreMenu = function () {
 if ($('#team-clear')) {
   $('#team-clear').onclick = function () {
     closeMoreMenu();
-    state.team = [null, null, null, null, null, null];
-    state.friend = null;
-    state.subLeader = null;
-    state.supportMemory = null;
+    if (!state.team.some(Boolean) && !state.friend && !state.subLeader && !state.supportMemory) return;
+    withUndo('Team cleared.', function () {
+      state.team = [null, null, null, null, null, null];
+      state.friend = null;
+      state.subLeader = null;
+      state.supportMemory = null;
+    });
     activeSlot = null;
     swapSourceSlot = null;
     activeLinkTooltipEdge = null;
-    save();
     renderTeam();
-    toast('Team board cleared.');
   };
 }
 if ($('#team-friend')) {
@@ -9326,23 +9031,21 @@ if ($('#team-suggest')) {
       return Number(b.cost || 0) - Number(a.cost || 0);
     });
     if (!leaders.length) {
-      toast('No leader-skill text is loaded yet.', 'error');
+      toast('No leader skills are loaded yet. Load the card catalog on the Box page.', 'error');
       return;
     }
     var c = leaders[0];
+    var already = state.team.indexOf(String(c.id));
+    if (already > 0) state.team[already] = state.team[0];
     state.team[0] = String(c.id);
     if (state.teamMode !== 'clash' && !state.friend) state.friend = String(c.id);
     save();
     renderTeam();
-    toast('Suggested ' + c.name + ' as leader.', 'ok');
+    toast(c.name + ' set as leader: the highest-cost card you own with a leader skill.', 'ok');
   };
 }
 
-$('#training-sort').onchange=renderTraining;
-$('#refresh-plan').onclick=function(){
-  renderTraining();
-toast('Training queue refreshed.');
-};
+bindAll('#training-sort','change',renderTraining);
 $('#materials-list').addEventListener('input',function(e){
   var el=e.target.closest('[data-resource]');
 if(!el)return;
@@ -9360,28 +9063,68 @@ cursorSelect.addEventListener('change',function(){
   state.cursorSkin=Object.prototype.hasOwnProperty.call(CURSOR_SKINS,cursorSelect.value)?cursorSelect.value:'orange';
 applyCursorSkin(state.cursorSkin);
 save();
-toast('Cursor skin changed.','ok');
 });
 }
-    $('#help-open').onclick=function(){
-  showModal('How to use your box','QUICK GUIDE', '<div class="kit-block"><h3>1 · BRING IN YOUR BOX</h3><p>Import a JSON/CSV card list, or load the community catalog and add owned characters by name. A screenshot OCR assist can read visible names. Most in-game box grids show art without a readable name, so for those use a visual matcher that exports card IDs.</p></div><div class="kit-block"><h3>2 · REVIEW EVERY CARD</h3><p>Open a card to edit level, SA target, copies, Hidden Potential, link level, stats, notes, and EZA state. The character-kit tab displays any kit fields in the imported record.</p></div><div class="kit-block"><h3>3 · BUILD AND TRAIN</h3><p>Click any slot on the 3×3 Rotation Board to choose a unit, compare Link Web badges across floaters, switch between Standard and Ultimate Clash modes, and inspect Leader coverage on the right panel.</p></div><div class="import-note">The bundled community catalog is an optional UR/LR card feed; it is not a complete game dump. Your imported cards and progress remain in this browser. Export backups regularly.</div>');
-};
+bindAll('#help-open','click',function(){
+  showModal('How it works','','<ol class="help-steps">'+
+    '<li><b>Fill your box.</b> Add cards by name, import a backup, or read them from screenshots. Loading the card catalog fills in kits and art.</li>'+
+    '<li><b>Set each card\'s progress.</b> Open a card and choose My progress. The radar shows what is left: dots at the centre are done.</li>'+
+    '<li><b>Build a team.</b> Click a slot to fill it. Numbers between slots are shared link skills.</li>'+
+    '<li><b>Update events, summons and news.</b> Nothing is fetched until you press Update.</li></ol>'+
+    '<p class="import-note">Everything is saved in this browser only, and the app never asks for your game login. Download a backup now and then.</p>'+
+    '<p class="help-keys"><kbd>/</kbd> search <kbd>N</kbd> add a card <kbd>Esc</kbd> close</p>');
+});
 document.addEventListener('keydown',function(e){
-  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){
-  e.preventDefault();
-openAddModal();
-}
-if(e.key==='Escape'){
+  var typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName||'');
+  if(!typing&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!$('#modal-root').firstChild){
+    if(e.key==='/'){
+      var search=$('.view.active input[type="search"]');
+      if(search){ e.preventDefault(); search.focus(); }
+    }
+    if(e.key==='n'||e.key==='N'){ e.preventDefault(); openAddModal(); }
+  }
+  if((e.key==='Enter'||e.key===' ')&&e.target.classList&&e.target.classList.contains('file-picker-label')){
+    e.preventDefault();
+    e.target.click();
+  }
+  // Escape closes only the top layer.
+  if(e.key!=='Escape')return;
+  if(document.getElementById('tv-preview-overlay')){ closeTvPreview(); return; }
+  if(document.getElementById('dossier-compat-popover')){ removeCompatPopover(); return; }
+  if($('#modal-root').firstChild){ closeModal(); return; }
   closeMoreMenu();
   if(activeLinkTooltipEdge){activeLinkTooltipEdge=null;drawRotationSvgLines();}
-  closeModal();
-}
 });
-renderStats();
+// One place that makes every dialog behave: page behind is inert, focus moves in, then back to the opener.
+var dialogOpener=null;
+new MutationObserver(function(){
+  var root=$('#modal-root'), shell=$('.app-shell'), open=Boolean(root.firstChild);
+  if(open&&!shell.inert){
+    dialogOpener=document.activeElement;
+    shell.inert=true;
+    document.documentElement.classList.add('has-dialog');
+  }else if(!open&&shell.inert){
+    shell.inert=false;
+    document.documentElement.classList.remove('has-dialog');
+    var id=dialogOpener&&dialogOpener.dataset&&dialogOpener.dataset.cardId;
+    var back=dialogOpener&&dialogOpener.isConnected?dialogOpener:(id&&$('.character-card[data-card-id="'+(window.CSS?CSS.escape(id):id)+'"]'));
+    if(back)back.focus({preventScroll:true});
+  }
+  if(open&&!root.contains(document.activeElement)){
+    var first=$('[data-detail-tab].active, .modal-content input, .modal-close, button',root);
+    if(first)first.focus({preventScroll:true});
+  }
+}).observe($('#modal-root'),{childList:true});
+window.addEventListener('hashchange',function(){
+  var next=location.hash.slice(1);
+  if(VIEW_TITLES[next]&&next!==activeView)setView(next);
+});
 if(cursorSettingFromUrl)save();
-if(typeof initLiveIntelState==='function')initLiveIntelState();
-if(typeof updateIntelBadges==='function')updateIntelBadges();
-if(typeof wireLiveIntelEvents==='function')wireLiveIntelEvents();
+updateIntelBadges();
+renderIntelStatus();
+var startView=VIEW_TITLES[state.view]?state.view:'box';
+history.replaceState(null,'',location.pathname+location.search+'#'+startView);
+setView(startView);
 }
   init();
 })();

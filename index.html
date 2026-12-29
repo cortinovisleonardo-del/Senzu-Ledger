@@ -2,191 +2,167 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0d111c">
-  <title>Senzu Ledger — Dokkan box &amp; team lab</title>
-  <meta name="description" content="Dokkan box and team lab companion">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d2018">
+  <title>Senzu Ledger</title>
+  <meta name="description" content="Track your Dokkan Battle box, build teams and follow events. Everything stays in your browser.">
   <meta property="og:title" content="Senzu Ledger">
-  <meta property="og:description" content="Dokkan box and team lab companion">
+  <meta property="og:description" content="Track your Dokkan Battle box, build teams and follow events.">
   <meta property="og:type" content="website">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&amp;family=DM+Mono:wght@400;500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/01-theme-and-shell.css">
   <link rel="stylesheet" href="css/02-box-and-cards.css">
   <link rel="stylesheet" href="css/03-team-modals-training.css">
   <link rel="stylesheet" href="css/04-live-intel.css">
 </head>
 <body>
+  <svg class="icon-sprite" width="0" height="0" aria-hidden="true" focusable="false">
+    <!-- Icons: Lucide (https://lucide.dev), ISC licence -->
+    <defs>
+      <symbol id="i-box" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1" /> <rect width="7" height="7" x="14" y="3" rx="1" /> <rect width="7" height="7" x="14" y="14" rx="1" /> <rect width="7" height="7" x="3" y="14" rx="1" /></symbol>
+      <symbol id="i-team" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></symbol>
+      <symbol id="i-training" viewBox="0 0 24 24"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z" /> <path d="m2.5 21.5 1.4-1.4" /> <path d="m20.1 3.9 1.4-1.4" /> <path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z" /> <path d="m9.6 14.4 4.8-4.8" /></symbol>
+      <symbol id="i-events" viewBox="0 0 24 24"><path d="m13 19 6-6" /> <path d="M14.5 17.5 3.586 6.586A2 2 0 0 1 3 5.172V3h2.172a2 2 0 0 1 1.414.586L17.5 14.5" /> <path d="m14.828 6.172 2.586-2.586A2 2 0 0 1 18.828 3H21v2.172a2 2 0 0 1-.586 1.414l-2.586 2.586" /> <path d="m16 16 4 4" /> <path d="m19 21 2-2" /> <path d="m5 14 4 4" /> <path d="m5 21-2-2" /> <path d="M7.5 16.5 4 20" /></symbol>
+      <symbol id="i-banners" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" /></symbol>
+      <symbol id="i-news" viewBox="0 0 24 24"><path d="M15 18h-5" /> <path d="M18 14h-8" /> <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2" /> <rect width="8" height="4" x="10" y="6" rx="1" /></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12" /> <path d="m17 8-5-5-5 5" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="M12 5v14" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M14 17H5" /> <path d="M19 7h-9" /> <circle cx="17" cy="17" r="3" /> <circle cx="7" cy="7" r="3" /></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /> <path d="M12 17h.01" /></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><path d="M12 3v18" /> <path d="M3 12h18" /> <rect x="3" y="3" width="18" height="18" rx="2" /></symbol>
+      <symbol id="i-compact" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M3 9h18" /> <path d="M3 15h18" /> <path d="M9 3v18" /> <path d="M15 3v18" /></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h.01" /> <path d="M3 12h.01" /> <path d="M3 19h.01" /> <path d="M8 5h13" /> <path d="M8 12h13" /> <path d="M8 19h13" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="i-external-link" viewBox="0 0 24 24"><path d="M7 7h10v10" /> <path d="M7 17 17 7" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1" /> <rect x="5" y="3" width="5" height="18" rx="1" /></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /></symbol>
+      <symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4" /> <path d="M4 7h16" /> <path d="m16 21 4-4-4-4" /> <path d="M20 17H4" /></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /> <circle cx="19" cy="12" r="1" /> <circle cx="5" cy="12" r="1" /></symbol>
+      <symbol id="i-film" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M7 3v18" /> <path d="M3 7.5h4" /> <path d="M3 12h18" /> <path d="M3 16.5h4" /> <path d="M17 3v18" /> <path d="M17 7.5h4" /> <path d="M17 16.5h4" /></symbol>
+      <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /></symbol>
+      <symbol id="i-skip-back" viewBox="0 0 24 24"><path d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z" /> <path d="M3 20V4" /></symbol>
+      <symbol id="i-skip-forward" viewBox="0 0 24 24"><path d="M21 4v16" /> <path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></symbol>
+    </defs>
+  </svg>
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg class="dragon-ball-svg" viewBox="0 0 36 36" width="28" height="28">
-            <defs>
-              <radialGradient id="db-orb" cx="35%" cy="30%" r="70%">
-                <stop offset="0%" stop-color="#fff4b8"/>
-                <stop offset="32%" stop-color="#ffbe3d"/>
-                <stop offset="78%" stop-color="#e56b12"/>
-                <stop offset="100%" stop-color="#9b3606"/>
-              </radialGradient>
-            </defs>
-            <circle cx="18" cy="18" r="15.5" fill="url(#db-orb)" stroke="#ffe08a" stroke-width="1.2"/>
-            <ellipse cx="12.5" cy="10.5" rx="4.5" ry="2.4" transform="rotate(-25 12.5 10.5)" fill="#fff8dc" opacity="0.7"/>
-            <g fill="#b91c1c">
-              <polygon points="13,10.5 13.8,12.7 16,12.7 14.2,14 14.9,16.2 13,14.9 11.1,16.2 11.8,14 10,12.7 12.2,12.7"/>
-              <polygon points="22.5,11.5 23.3,13.7 25.5,13.7 23.7,15 24.4,17.2 22.5,15.9 20.6,17.2 21.3,15 19.5,13.7 21.7,13.7"/>
-              <polygon points="13.5,20 14.3,22.2 16.5,22.2 14.7,23.5 15.4,25.7 13.5,24.4 11.6,25.7 12.3,23.5 10.5,22.2 12.7,22.2"/>
-              <polygon points="22.8,20.5 23.6,22.7 25.8,22.7 24,24 24.7,26.2 22.8,24.9 20.9,26.2 21.6,24 19.8,22.7 22,22.7"/>
-            </g>
-          </svg>
-        </div>
-        <div><b>SENZU</b><small>COMMAND DECK</small></div>
+        <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><circle class="brand-rim" cx="20" cy="20" r="19"/><circle class="brand-screen" cx="20" cy="20" r="15"/><path class="brand-grid" d="M5 20h30M20 5v30M10 9v22M30 9v22M9 10h22M9 30h22"/><circle class="brand-ball" cx="26" cy="13.5" r="2.6"/><circle class="brand-ball" cx="13" cy="25" r="2.6"/><path class="brand-you" d="M20 16.5l3.2 6h-6.4z"/></svg>
+        <b>Senzu Ledger</b>
       </div>
-      <div class="side-label">COMMAND MODULES</div>
-      <nav class="nav" aria-label="Main views">
-        <button class="nav-item active" data-view="box"><span class="nav-icon">▦</span><span>Character box</span><b id="nav-box-count">0</b></button>
-        <button class="nav-item" data-view="team"><span class="nav-icon">⌘</span><span>Team builder</span></button>
-        <button class="nav-item" data-view="training"><span class="nav-icon">↗</span><span>Training lab</span></button>
+      <nav class="nav nav-views" aria-label="Pages">
+        <div class="nav-group">
+          <button type="button" class="nav-item active" data-view="box"><svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg><span>Box</span><b id="nav-box-count" class="tabular"></b></button>
+          <button type="button" class="nav-item" data-view="team"><svg class="icon" aria-hidden="true"><use href="#i-team"></use></svg><span>Team</span></button>
+          <button type="button" class="nav-item" data-view="training"><svg class="icon" aria-hidden="true"><use href="#i-training"></use></svg><span>Training</span></button>
+        </div>
+        <div class="nav-group">
+          <button type="button" class="nav-item" data-view="events"><svg class="icon" aria-hidden="true"><use href="#i-events"></use></svg><span>Events</span><b id="nav-events-badge" class="tabular"></b></button>
+          <button type="button" class="nav-item" data-view="banners"><svg class="icon" aria-hidden="true"><use href="#i-banners"></use></svg><span>Summons</span><b id="nav-banners-badge" class="tabular"></b></button>
+          <button type="button" class="nav-item" data-view="news"><svg class="icon" aria-hidden="true"><use href="#i-news"></use></svg><span>News</span><b id="nav-news-badge" class="tabular"></b></button>
+        </div>
       </nav>
-      <div class="side-label side-label-intel">LIVE INTEL</div>
-      <nav class="nav" aria-label="Intel and live game modules">
-        <button class="nav-item" data-view="events"><span class="nav-icon">⚔</span><span>Events &amp; Cheat Sheets</span><b id="nav-events-badge" class="badge-pill">—</b></button>
-        <button class="nav-item" data-view="banners"><span class="nav-icon">✦</span><span>Banners &amp; Summons</span><b id="nav-banners-badge" class="badge-pill">—</b></button>
-        <button class="nav-item" data-view="news"><span class="nav-icon">◷</span><span>News &amp; Schedule</span><b id="nav-news-badge" class="badge-pill">—</b></button>
-      </nav>
-      <div class="side-label side-label-tools">ARCHIVE TOOLS</div>
-      <nav class="nav" aria-label="Box tools">
-        <button class="nav-item" id="import-nav"><span class="nav-icon">⇧</span><span>Import a box</span></button>
-        <button class="nav-item" id="export-nav"><span class="nav-icon">⇩</span><span>Backup / export</span></button>
-      </nav>
-      <div class="sidebar-bottom">
-        <div class="privacy-card"><span class="privacy-icon">◈</span><div><b>Capsule Local Vault</b><p>Saved in this browser. No game login or account access.</p></div></div>
-        <div class="sidebar-foot"><span>LOCAL VAULT</span><span id="save-time">—</span></div>
+      <div class="nav nav-tools">
+        <button type="button" class="nav-item" id="import-nav"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg><span>Import</span></button>
+        <button type="button" class="nav-item" id="export-nav"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span>Back up and share</span></button>
+        <button type="button" class="nav-item" id="help-open"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg><span>How it works</span></button>
+      </div>
+      <div class="sidebar-foot">
+        <label class="cursor-skin-picker"><span>Cursor</span><select id="cursor-skin">
+          <option value="orange">Senzu Orange</option>
+          <option value="capsule-blue">Capsule Blue</option>
+          <option value="namek-green">Namek Green</option>
+          <option value="saiyan-gold">Saiyan Gold</option>
+          <option value="frieza-purple">Frieza Purple</option>
+          <option value="majin-pink">Majin Pink</option>
+          <option value="kai-teal">Kai Teal</option>
+          <option value="system">System default</option>
+        </select></label>
+        <span class="tabular" id="save-time" title="Your box is stored in this browser only">Not saved yet</span>
       </div>
     </aside>
 
     <main class="main">
       <header class="topbar">
-        <div class="crumb"><span>COMMAND DECK</span><span class="crumb-sep">/</span><b id="crumb-current">CHARACTER BOX</b></div>
-        <div class="top-actions">
-          <button type="button" class="region-switch-btn" id="region-switch" title="Toggle Global / Japan release region (affects live banners, events, and releases)">
-            <span class="region-badge" id="region-badge">GLOBAL</span>
-            <span class="region-switch-icon" aria-hidden="true">⇄</span>
-          </button>
-          <button type="button" class="btn btn-quiet top-intel-btn" id="intel-update-btn" title="Check for live Dokkan updates (Events, Banners, Cheat Sheets, DDL)">
-            <span class="intel-btn-icon" id="intel-btn-icon">⟳</span>
-            <span id="intel-btn-label">Update Intel</span>
-          </button>
-          <button type="button" class="icon-btn oracle-config-btn" id="oracle-config-open" title="Oracle Cloud &amp; Web Sync Settings" aria-label="Oracle Cloud and Web Sync Settings">☁</button>
-          <label class="cursor-skin-picker" title="Choose the chunky Senzu cursor color"><span>CURSOR</span><select id="cursor-skin" aria-label="Cursor skin">
-            <option value="orange">Senzu Orange</option>
-            <option value="capsule-blue">Capsule Blue</option>
-            <option value="namek-green">Namek Green</option>
-            <option value="saiyan-gold">Saiyan Gold</option>
-            <option value="frieza-purple">Frieza Purple</option>
-            <option value="majin-pink">Majin Pink</option>
-            <option value="kai-teal">Kai Teal</option>
-          </select></label>
-          <button class="icon-btn" id="help-open" aria-label="Help">?</button>
-          <div class="avatar" aria-hidden="true">Z</div>
+        <h1 id="crumb-current">Box</h1>
+        <div class="intel-controls">
+          <p class="intel-status" data-intel-status role="status">Not updated yet</p>
+          <div class="segmented" role="group" aria-label="Game version">
+            <button type="button" data-region="global">Global</button><button type="button" data-region="jp">Japan</button>
+          </div>
+          <button type="button" class="btn btn-primary" id="intel-update-btn"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span id="intel-btn-label">Update</span></button>
+          <button type="button" class="icon-btn" id="oracle-config-open" aria-label="Update settings" title="Update settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></button>
         </div>
       </header>
 
       <section id="view-box" class="view active">
-        <div class="page-head">
-          <div><div class="eyebrow"><span class="eyebrow-line"></span> Z-FIGHTER ROSTER <span class="eyebrow-tag">DECK / 01</span></div>
-            <h1>Character <em>box</em></h1>
-            <p class="lede">Your Dokkan &amp; Legends style unit ledger — inspect kits, awakening art, and build squads.</p></div>
-          <div class="head-actions">
-            <button class="btn btn-quiet" id="catalog-load"><span>◉</span> Load card catalog</button>
-            <button class="btn btn-primary" id="add-unit"><span class="plus">＋</span> Add character</button>
-          </div>
-        </div>
-        <div class="data-ribbon" id="data-ribbon"><span class="ribbon-icon">i</span><span><b>Start by importing your box.</b> Import a JSON/CSV backup or add characters by searching the card catalog. Your progress and teams save in this browser.</span><button class="icon-btn" id="ribbon-dismiss" aria-label="Dismiss">×</button></div>
-        <div class="stats-row">
-          <div class="stat-card stat-agl"><div class="stat-top"><span>UNIQUE CARDS</span><span class="stat-glyph">▦</span></div><strong id="stat-cards">0</strong><small>in your local box</small></div>
-          <div class="stat-card stat-teq"><div class="stat-top"><span>READY TO RUN</span><span class="stat-glyph mint">✓</span></div><strong id="stat-ready">0</strong><small>max level + target SA</small></div>
-          <div class="stat-card stat-phy"><div class="stat-top"><span>NEEDS WORK</span><span class="stat-glyph amber">↗</span></div><strong id="stat-work">0</strong><small>cards below your target</small></div>
-          <div class="stat-card stat-highlight"><div class="stat-top"><span>TEAM SLOTS</span><span class="stat-glyph lilac">⌘</span></div><strong><span id="stat-team">0</span><i>/ 6</i></strong><small>currently filled</small></div>
-        </div>
-        <div class="toolbar">
-          <div class="search-wrap"><span class="search-icon">⌕</span><input id="box-search" type="search" placeholder="Search your box by name or title…"><kbd>⌘ K</kbd></div>
-          <div class="toolbar-actions">
-            <select id="box-sort" class="sort-select" aria-label="Sort cards"><option value="name">Sort: name</option><option value="type">Sort: type</option><option value="rarity">Sort: rarity</option><option value="progress">Sort: progress</option></select>
-            <div class="view-toggle" role="group" aria-label="Box layout">
-              <button type="button" data-layout="grid" class="selected" title="Grid cards" aria-label="Grid view">▦</button>
-              <button type="button" data-layout="compact" title="Compact tiles" aria-label="Compact view">⊞</button>
-              <button type="button" data-layout="list" title="List ledger" aria-label="List view">☰</button>
+        <div class="data-ribbon" id="data-ribbon"><span><b>Your box starts empty.</b> Add cards by name, or import a backup. Everything is saved in this browser only.</span><button type="button" class="icon-btn" id="ribbon-dismiss" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+        <div class="radar-panel">
+          <div class="box-radar" id="box-radar"></div>
+          <div class="radar-side">
+            <p class="radar-total"><strong class="tabular" id="stat-cards">0</strong> <span id="stat-cards-label">cards in your box</span></p>
+            <p class="radar-split"><b class="tabular is-ready" id="stat-ready">0</b> trained to target, <b class="tabular" id="stat-work">0</b> still to train. On the radar, the closer to the centre, the closer to done.</p>
+            <div class="type-rows" role="group" aria-label="Filter by type">
+            <button type="button" class="type-row type-agl" data-filter-type="AGL" aria-pressed="false"><b>AGL</b><span class="tabular" id="type-count-agl">0</span></button>
+            <button type="button" class="type-row type-teq" data-filter-type="TEQ" aria-pressed="false"><b>TEQ</b><span class="tabular" id="type-count-teq">0</span></button>
+            <button type="button" class="type-row type-int" data-filter-type="INT" aria-pressed="false"><b>INT</b><span class="tabular" id="type-count-int">0</span></button>
+            <button type="button" class="type-row type-str" data-filter-type="STR" aria-pressed="false"><b>STR</b><span class="tabular" id="type-count-str">0</span></button>
+            <button type="button" class="type-row type-phy" data-filter-type="PHY" aria-pressed="false"><b>PHY</b><span class="tabular" id="type-count-phy">0</span></button>
+            </div>
+            <div class="radar-actions">
+              <button type="button" class="btn btn-primary" id="add-unit"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Add a card</button>
+              <button type="button" class="btn btn-quiet" id="catalog-load">Load card catalog</button>
+              <button type="button" class="btn btn-quiet mobile-only" id="box-import">Import</button>
+              <button type="button" class="btn btn-quiet mobile-only" id="box-export">Back up</button>
             </div>
           </div>
         </div>
-        <div class="box-filter-bar" id="filter-panel" aria-label="Box filters">
-          <div class="filter-pill-group" role="group" aria-label="Filter by type">
-            <span class="filter-group-label">TYPE</span>
-            <button type="button" class="filter-chip active" data-filter-type="">All</button>
-            <button type="button" class="filter-chip type-agl" data-filter-type="AGL">AGL</button>
-            <button type="button" class="filter-chip type-teq" data-filter-type="TEQ">TEQ</button>
-            <button type="button" class="filter-chip type-int" data-filter-type="INT">INT</button>
-            <button type="button" class="filter-chip type-str" data-filter-type="STR">STR</button>
-            <button type="button" class="filter-chip type-phy" data-filter-type="PHY">PHY</button>
-          </div>
-          <div class="filter-pill-group" role="group" aria-label="Filter by rarity">
-            <span class="filter-group-label">RARITY</span>
-            <button type="button" class="filter-chip active" data-filter-rarity="">All</button>
-            <button type="button" class="filter-chip" data-filter-rarity="LR">LR</button>
-            <button type="button" class="filter-chip" data-filter-rarity="UR">UR</button>
-            <button type="button" class="filter-chip" data-filter-rarity="SSR">SSR</button>
-            <button type="button" class="filter-chip" data-filter-rarity="SR">SR</button>
-          </div>
-          <div class="filter-select-group">
-            <select id="filter-class" aria-label="Filter by class"><option value="">All classes</option><option>Super</option><option>Extreme</option></select>
-            <select id="filter-progress" aria-label="Filter by progress"><option value="">Any status</option><option value="work">Needs training</option><option value="ready">Ready to run</option><option value="sa">SA not max</option></select>
-            <button type="button" class="text-btn filter-clear-btn" id="filter-clear" hidden>Reset filters</button>
+        <div class="toolbar" id="filter-panel">
+          <label class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><input id="box-search" type="search" placeholder="Name or title" aria-label="Search your box"><kbd>/</kbd></label>
+          <div class="chip-group" role="group" aria-label="Filter by rarity"><button type="button" class="filter-chip" data-filter-rarity="">All</button><button type="button" class="filter-chip" data-filter-rarity="LR">LR</button><button type="button" class="filter-chip" data-filter-rarity="UR">UR</button><button type="button" class="filter-chip" data-filter-rarity="SSR">SSR</button><button type="button" class="filter-chip" data-filter-rarity="SR">SR</button></div>
+          <select id="filter-class" aria-label="Filter by class"><option value="">Any class</option><option>Super</option><option>Extreme</option></select>
+          <select id="filter-progress" aria-label="Filter by progress"><option value="">Any progress</option><option value="work">Still to train</option><option value="ready">Trained to target</option><option value="sa">Super Attack below target</option></select>
+        </div>
+        <div class="results-head">
+          <p><span id="results-count" class="tabular">0 cards</span> <span class="results-sub" id="results-sub"></span> <button type="button" class="text-btn" id="filter-clear" hidden>Reset filters</button></p>
+          <div class="results-tools">
+            <button type="button" class="text-btn" id="select-team-mode" aria-pressed="false">Pick for team</button>
+            <select id="box-sort" aria-label="Sort cards"><option value="name">Name</option><option value="type">Type</option><option value="rarity">Rarity</option><option value="progress">Least trained first</option></select>
+            <div class="view-toggle segmented" role="group" aria-label="Layout">
+              <button type="button" data-layout="grid" class="selected" aria-label="Cards" title="Cards"><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg></button><button type="button" data-layout="compact" aria-label="Small cards" title="Small cards"><svg class="icon" aria-hidden="true"><use href="#i-compact"></use></svg></button><button type="button" data-layout="list" aria-label="List" title="List"><svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg></button>
+            </div>
           </div>
         </div>
-        <div class="results-head"><div><span id="results-count" class="tabular">0 cards</span><span class="results-sub" id="results-sub">· click any card to inspect kit &amp; awakening</span></div><button class="text-btn" id="select-team-mode">Select for team <span>↗</span></button></div>
         <div id="card-grid" class="card-grid"></div>
         <div class="empty-state" id="box-empty">
-          <div class="empty-orbit" aria-hidden="true">
-            <svg viewBox="0 0 64 64" width="44" height="44" fill="none">
-              <circle cx="32" cy="32" r="28" stroke="#42d48b" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.6"/>
-              <circle cx="32" cy="32" r="18" stroke="#5bb4ff" stroke-width="1.2" opacity="0.5"/>
-              <path d="M32 6v52M6 32h52" stroke="#42d48b" stroke-width="1" opacity="0.35"/>
-              <polygon points="32,23 35,31 32,29 29,31" fill="#ffd86b"/>
-              <circle cx="24" cy="21" r="2.6" fill="#ffbe3d"/>
-              <circle cx="43" cy="25" r="2.6" fill="#ffbe3d"/>
-              <circle cx="38" cy="42" r="2.6" fill="#ffbe3d"/>
-            </svg>
-          </div>
-          <h2>Dragon Radar Ready</h2>
-          <p>Import a box backup, load the card catalog, or add a card by name. Character details, kits, and teams remain saved locally.</p>
+          <h2>Nothing on the radar yet</h2>
+          <p>Add the cards you own and they show up here, sorted by type and by how much training they still need.</p>
           <div class="empty-actions">
-            <button type="button" class="btn btn-primary" id="empty-catalog">Load card catalog</button>
-            <button type="button" class="btn btn-quiet" id="empty-import">Import box file</button>
+            <button type="button" class="btn btn-quiet" id="empty-import">Import a backup</button>
           </div>
         </div>
       </section>
 
       <section id="view-team" class="view">
         <div class="tb-toolbar">
-          <div class="tb-toolbar-left">
-            <input id="team-name-input" class="tb-name-input" type="text" maxlength="64" placeholder="Enter team name" aria-label="Team name">
-            <div class="tb-mode-group" role="group" aria-label="Team builder mode">
-              <button type="button" class="tb-mode-btn active" data-team-mode="standard" aria-pressed="true">STANDARD</button>
-              <button type="button" class="tb-mode-btn" data-team-mode="clash" aria-pressed="false">ULTIMATE CLASH</button>
-            </div>
+          <input id="team-name-input" class="tb-name-input" type="text" maxlength="64" placeholder="Name this team" aria-label="Team name">
+          <div class="segmented" role="group" aria-label="Mode">
+            <button type="button" class="tb-mode-btn active" data-team-mode="standard" aria-pressed="true">Standard</button><button type="button" class="tb-mode-btn" data-team-mode="clash" aria-pressed="false">Ultimate Clash</button>
           </div>
           <div class="tb-toolbar-actions">
-            <button type="button" class="btn btn-primary tb-save-btn" id="team-save">Save</button>
-            <button type="button" class="btn btn-quiet tb-act-btn" id="team-export">Share</button>
-            <button type="button" class="btn btn-quiet tb-act-btn" id="team-my-teams">My Teams</button>
+            <button type="button" class="btn btn-primary" id="team-save">Save team</button>
+            <button type="button" class="btn btn-quiet" id="team-my-teams">Saved teams</button>
+            <button type="button" class="btn btn-quiet" id="team-export">Share</button>
             <div class="tb-more-wrap">
-              <button type="button" class="btn btn-quiet tb-more-btn" id="team-more-btn" aria-haspopup="menu" aria-expanded="false" aria-label="More team actions">⋯</button>
+              <button type="button" class="icon-btn" id="team-more-btn" aria-haspopup="menu" aria-expanded="false" aria-label="More team actions"><svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg></button>
               <div class="tb-more-menu" id="team-more-menu" role="menu" hidden>
-                <button type="button" role="menuitem" id="team-suggest">Auto-suggest leader</button>
-                <button type="button" role="menuitem" id="team-friend">Choose Friend / Sub-Leader</button>
-                <button type="button" role="menuitem" id="team-clear">Clear team</button>
+                <button type="button" role="menuitem" id="team-suggest">Suggest a leader</button>
+                <button type="button" role="menuitem" id="team-friend">Choose second leader</button>
+                <button type="button" role="menuitem" id="team-clear">Clear the board</button>
               </div>
             </div>
           </div>
@@ -195,12 +171,9 @@
           <div class="tb-arena-shell">
             <div class="tb-arena" id="team-slots"></div>
           </div>
-          <aside class="tb-inspector-shell" aria-label="Team analysis inspector">
-            <div class="tb-inspector-tabs" role="tablist" aria-label="Team inspector tabs">
-              <button type="button" role="tab" class="tb-tab-btn active" data-inspector-tab="overview" aria-selected="true">Overview</button>
-              <button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="rotations" aria-selected="false">Rotations</button>
-              <button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="links" aria-selected="false">Links</button>
-              <button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="categories" aria-selected="false">Categories</button>
+          <aside class="tb-inspector-shell" aria-label="Team analysis">
+            <div class="tb-inspector-tabs" role="tablist" aria-label="Team analysis">
+              <button type="button" role="tab" class="tb-tab-btn active" data-inspector-tab="overview" aria-selected="true">Overview</button><button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="rotations" aria-selected="false">Rotations</button><button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="links" aria-selected="false">Links</button><button type="button" role="tab" class="tb-tab-btn" data-inspector-tab="categories" aria-selected="false">Categories</button>
             </div>
             <div class="tb-inspector-body" id="tb-inspector-body"></div>
           </aside>
@@ -208,186 +181,75 @@
       </section>
 
       <section id="view-training" class="view">
-        <div class="page-head compact-head"><div><div class="eyebrow"><span class="eyebrow-line"></span> GRAVITY CHAMBER <span class="eyebrow-tag">TRAINING / 01</span></div><h1>Training <em>lab</em></h1><p class="lede">Prioritize Awakening levels, Super Attack targets, and training materials across your box.</p></div><div class="head-actions"><button class="btn btn-quiet" id="refresh-plan">Refresh plan</button></div></div>
-        <div class="training-summary" id="training-summary"></div>
-        <div class="training-layout"><div class="training-main"><div class="panel-title-row"><div><span class="section-kicker">AWAKENING PRIORITY QUEUE</span><h2>Cards that need attention</h2></div><select id="training-sort" aria-label="Sort training queue"><option value="priority">Sort: priority</option><option value="name">Sort: name</option></select></div><div id="upgrade-list"></div></div>
-          <aside class="resource-aside"><span class="section-kicker">QUICK ROUTES</span><h2>Find materials</h2><p>Track the resources you need and open a current reference when planning upgrades.</p><div id="materials-list"></div></aside>
+        <div class="training-layout">
+          <div class="training-main">
+            <div class="panel-title-row"><p class="training-summary tabular" id="training-summary"></p>
+              <select id="training-sort" aria-label="Sort the queue"><option value="priority">Most left to train</option><option value="level">Levels left</option><option value="sa">Super Attack left</option><option value="name">Name</option></select></div>
+            <div id="upgrade-list" class="upgrade-list"></div>
+          </div>
+          <aside class="resource-aside"><h2>Materials you have</h2><div id="materials-list"></div></aside>
         </div>
       </section>
 
       <section id="view-events" class="view">
-        <div class="page-head">
-          <div>
-            <div class="eyebrow"><span class="eyebrow-line"></span> BATTLE RADAR &amp; IMMUNITIES <span class="eyebrow-tag">INTEL / 01</span></div>
-            <h1>Events &amp; <em>cheat sheets</em></h1>
-            <p class="lede">Active and upcoming Challenge, Red Zone, Supreme Magnificent Battle, and EZA events with boss phases, immunities, and box readiness.</p>
-          </div>
-          <div class="head-actions">
-            <button class="btn btn-quiet" id="events-force-refresh"><span>⟳</span> Refresh events</button>
-          </div>
+        <div class="toolbar" id="events-category-pills">
+          <label class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><input id="events-search" type="search" placeholder="Event or boss" aria-label="Search events"><kbd>/</kbd></label>
+          <div class="chip-group" role="group" aria-label="Kind of event"><button type="button" class="filter-chip active" data-event-cat="all" aria-pressed="true">All <span class="count tabular" data-event-count="all">0</span></button><button type="button" class="filter-chip" data-event-cat="challenge" aria-pressed="false">Challenge <span class="count tabular" data-event-count="challenge">0</span></button><button type="button" class="filter-chip" data-event-cat="eza" aria-pressed="false">Extreme Z-Battle <span class="count tabular" data-event-count="eza">0</span></button><button type="button" class="filter-chip" data-event-cat="growth" aria-pressed="false">Growth and story <span class="count tabular" data-event-count="growth">0</span></button></div>
         </div>
-        <div class="events-filter-bar">
-          <div class="filter-pill-group" id="events-category-pills">
-            <span class="filter-group-label">CATEGORY</span>
-            <button type="button" class="filter-chip active" data-event-cat="all">All</button>
-            <button type="button" class="filter-chip" data-event-cat="challenge">Challenge &amp; Red Zone</button>
-            <button type="button" class="filter-chip" data-event-cat="eza">Z-Battle / EZA</button>
-            <button type="button" class="filter-chip" data-event-cat="growth">Growth &amp; Story</button>
-          </div>
-          <div class="search-wrap events-search-wrap">
-            <span class="search-icon">⌕</span>
-            <input id="events-search" type="search" placeholder="Search events by boss, title, or category…">
-          </div>
-        </div>
-        <div class="events-stats-ribbon" id="events-stats-ribbon">
-          <div class="stat-pill"><span class="lbl">ACTIVE EVENTS</span><b id="events-count-total">0</b></div>
-          <div class="stat-pill"><span class="lbl">CHALLENGE &amp; RED ZONE</span><b id="events-count-challenge">0</b></div>
-          <div class="stat-pill"><span class="lbl">EZAs AVAILABLE</span><b id="events-count-eza">0</b></div>
-          <div class="stat-pill stat-pill-sync"><span class="lbl">REGION</span><b id="events-region-label">GLOBAL</b></div>
+        <div class="empty-state" id="events-empty-state" hidden>
+          <h2>No events loaded yet</h2>
+          <p>Press Update to fetch the current events from Dokkan Wiki. The app never fetches anything until you ask.</p>
+          <div class="empty-actions"><button type="button" class="btn btn-primary" id="events-empty-trigger">Update</button></div>
         </div>
         <div class="intel-content-layout">
-          <div class="intel-main-column">
-            <div id="events-cards-grid" class="events-cards-grid"></div>
-            <div id="events-empty-state" class="empty-state" hidden>
-              <h3>No events loaded yet</h3>
-              <p>Click "Update Intel" in the top bar or "Refresh events" to fetch live events from your Oracle Cloud feed server or the web fallback.</p>
-              <button class="btn btn-primary" id="events-empty-trigger">Check live Dokkan events</button>
-            </div>
-          </div>
-          <aside class="intel-inspector-column" id="event-detail-panel" aria-label="Selected event cheat sheet">
-            <div class="inspector-card" id="event-detail-empty">
-              <div class="inspector-kicker">CHEAT SHEET INSPECTOR</div>
-              <h3>Select an event</h3>
-              <p>Choose any Red Zone, Supreme Magnificent Battle, or EZA from the list to inspect boss phases, immunities (Dodge cancel, Slot lock, AoE supers), weaknesses, and your box readiness.</p>
-            </div>
-            <div class="inspector-card" id="event-detail-content" hidden></div>
+          <div id="events-cards-grid" class="events-cards-grid"></div>
+          <aside class="inspector-card" id="event-detail-panel" aria-label="Selected event">
+            <p class="inspector-note" id="event-detail-empty">Pick an event to see its stages, immunities, and which of your cards fit.</p>
+            <div id="event-detail-content" hidden></div>
           </aside>
         </div>
       </section>
 
       <section id="view-banners" class="view">
-        <div class="page-head">
-          <div>
-            <div class="eyebrow"><span class="eyebrow-line"></span> SUMMONS &amp; PROBABILITY LAB <span class="eyebrow-tag">INTEL / 02</span></div>
-            <h1>Banners &amp; <em>summons</em></h1>
-            <p class="lede">Live Global &amp; JP Dokkan summons with banner artwork, countdowns, coin rewards, and click-to-open Summon Simulator &amp; odds modals.</p>
-          </div>
-          <div class="head-actions">
-            <button class="btn btn-quiet" id="banners-force-refresh"><span>⟳</span> Refresh banners</button>
-          </div>
+        <div class="toolbar">
+          <label class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><input id="banners-search" type="search" placeholder="Banner, character or coin" aria-label="Search summons" autocomplete="off"><kbd>/</kbd></label>
+          <div class="chip-group" id="banners-category-tabs" role="group" aria-label="Kind of summon"><button type="button" class="filter-chip summon-tab-btn" data-banner-cat="1">Recommended <span class="count tabular">0</span></button><button type="button" class="filter-chip summon-tab-btn" data-banner-cat="2">Dragon Stone <span class="count tabular">0</span></button><button type="button" class="filter-chip summon-tab-btn" data-banner-cat="3">Ticket <span class="count tabular">0</span></button><button type="button" class="filter-chip summon-tab-btn" data-banner-cat="4">Friend Points <span class="count tabular">0</span></button></div>
+          <label class="checkbox-label"><input type="checkbox" id="banners-active-only" checked> On now only</label>
         </div>
-
-        <div class="summons-toolbar">
-          <div class="summons-tabs" id="banners-category-tabs" role="tablist" aria-label="Summon banner categories">
-            <button type="button" class="summon-tab-btn active" role="tab" aria-selected="true" data-banner-cat="1">RECOMMENDED</button>
-            <button type="button" class="summon-tab-btn" role="tab" aria-selected="false" data-banner-cat="2">DRAGON STONE</button>
-            <button type="button" class="summon-tab-btn" role="tab" aria-selected="false" data-banner-cat="3">TICKET</button>
-            <button type="button" class="summon-tab-btn" role="tab" aria-selected="false" data-banner-cat="4">FRIEND PTS.</button>
-          </div>
-
-          <div class="summons-search-row">
-            <div class="summons-search-box">
-              <input id="banners-search" type="search" placeholder="Search summons, characters, or coins..." autocomplete="off" aria-label="Search summons">
-              <span class="summons-search-icon" aria-hidden="true">⌕</span>
-            </div>
-            <div class="active-only-wrap on" id="banners-active-only-wrap" role="button" tabindex="0" aria-label="Toggle show active banners only">
-              <span class="active-only-lbl">ACTIVE ONLY</span>
-              <button type="button" class="active-only-switch on" id="banners-active-only" role="switch" aria-checked="true" aria-label="Show active banners only" tabindex="-1">
-                <span class="switch-knob"></span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="summons-grid-stage">
-          <div class="banners-cards-grid" id="banners-cards-grid"></div>
-          <div class="banners-empty-state" id="banners-empty-state" hidden>
-            <div class="empty-icon">✦</div>
-            <h3 id="banners-empty-title">No summons match your filters</h3>
-            <p id="banners-empty-desc">Try switching categories, clearing your search query, toggling Active Only off, or refreshing the live feed.</p>
-            <div class="banners-empty-actions">
-              <button type="button" class="btn btn-quiet" id="banners-show-all-btn">Show expired banners</button>
-              <button type="button" class="btn btn-primary" id="banners-empty-refresh-btn">⟳ Sync Live Banners</button>
-            </div>
+        <div class="banners-cards-grid" id="banners-cards-grid"></div>
+        <div class="empty-state" id="banners-empty-state" hidden>
+          <h2 id="banners-empty-title">No summons loaded yet</h2>
+          <p id="banners-empty-desc"></p>
+          <div class="empty-actions">
+            <button type="button" class="btn btn-quiet" id="banners-show-all-btn">Include ended banners</button>
+            <button type="button" class="btn btn-primary" id="banners-empty-refresh-btn">Update</button>
           </div>
         </div>
       </section>
 
       <section id="view-news" class="view">
-        <div class="page-head">
-          <div>
-            <div class="eyebrow"><span class="eyebrow-line"></span> INTELLIGENCE FEED &amp; SCHEDULE <span class="eyebrow-tag">INTEL / 03</span></div>
-            <h1>News &amp; <em>schedule</em></h1>
-            <p class="lede">Official announcements, upcoming data downloads (DDL), campaign countdowns, and cross-source database links.</p>
-          </div>
-          <div class="head-actions">
-            <button class="btn btn-quiet" id="news-force-refresh"><span>⟳</span> Refresh news</button>
-          </div>
-        </div>
         <div class="news-layout-grid">
           <div class="news-main-column">
-            <div class="schedule-section">
-              <div class="panel-title-row">
-                <div>
-                  <span class="section-kicker">RELEASE SCHEDULE &amp; COUNTDOWNS</span>
-                  <h2>Upcoming campaigns &amp; DDL</h2>
-                </div>
-              </div>
-              <div class="schedule-cards-grid" id="schedule-cards-grid"></div>
-            </div>
-            <div class="announcements-section">
-              <div class="panel-title-row">
-                <div>
-                  <span class="section-kicker">OFFICIAL ANNOUNCEMENTS</span>
-                  <h2>Dokkan news bulletin</h2>
-                </div>
-              </div>
-              <div class="news-feed-list" id="news-feed-list"></div>
-            </div>
+            <h2>Coming up</h2>
+            <div id="schedule-cards-grid" class="news-feed-list"></div>
+            <h2>Announcements</h2>
+            <div class="news-feed-list" id="news-feed-list"></div>
           </div>
-          <aside class="news-aside-column">
-            <div class="cross-sources-card">
-              <div class="inspector-kicker">DOKKAN COMMUNITY DATABASE HUB</div>
-              <h3>Cross-source quick routes</h3>
-              <p>Direct deep links to the top community data hubs for game files, damage calculators, and stage guides:</p>
-              <div class="source-links-grid">
-                <a href="https://dokkaninfo.com" target="_blank" rel="noopener noreferrer" class="source-link-tile">
-                  <div class="source-head"><b>DokkanInfo</b><span class="ext-icon">↗</span></div>
-                  <p>HD card assets, asset IDs, upcoming DDL files, and mission rewards.</p>
-                </a>
-                <a href="https://dokkandb.com" target="_blank" rel="noopener noreferrer" class="source-link-tile">
-                  <div class="source-head"><b>DokkanDB</b><span class="ext-icon">↗</span></div>
-                  <p>In-depth unit stats, APT damage calculations, and enemy phase stats.</p>
-                </a>
-                <a href="https://dokkan.fyi" target="_blank" rel="noopener noreferrer" class="source-link-tile">
-                  <div class="source-head"><b>DOKKAN.FYI</b><span class="ext-icon">↗</span></div>
-                  <p>Community ratings, full markdown card kits, and character search.</p>
-                </a>
-                <a href="https://dbz-dokkanbattle.fandom.com" target="_blank" rel="noopener noreferrer" class="source-link-tile">
-                  <div class="source-head"><b>DBZ Dokkan Wiki</b><span class="ext-icon">↗</span></div>
-                  <p>Comprehensive event cheat sheets, drop rate guides, and category lists.</p>
-                </a>
-              </div>
-            </div>
-            <div class="sync-status-card" id="sync-status-card">
-              <div class="inspector-kicker">INTEL ENGINE &amp; FALLBACK</div>
-              <h3>Sync configuration</h3>
-              <div class="sync-detail-rows">
-                <div class="sync-row"><span>ACTIVE SOURCE</span><b id="sync-active-source-badge">Web Fallback Proxy</b></div>
-                <div class="sync-row"><span>LAST UPDATED</span><b id="sync-last-time-badge">Never</b></div>
-                <div class="sync-row"><span>ORACLE SERVER</span><b id="sync-oracle-status-badge">Not configured</b></div>
-              </div>
-              <button type="button" class="btn btn-quiet btn-full" id="sync-open-config-btn">⚙ Configure Oracle Cloud / Web Sync</button>
-            </div>
+          <aside class="source-links-grid">
+            <h2>Look it up</h2>
+            <a href="https://dokkaninfo.com" target="_blank" rel="noopener noreferrer" class="source-link-tile"><b>DokkanInfo <svg class="icon" aria-hidden="true"><use href="#i-external-link"></use></svg></b><span>Card art, IDs and upcoming files</span></a>
+            <a href="https://dokkandb.com" target="_blank" rel="noopener noreferrer" class="source-link-tile"><b>DokkanDB <svg class="icon" aria-hidden="true"><use href="#i-external-link"></use></svg></b><span>Card stats and enemy damage</span></a>
+            <a href="https://dokkan.fyi" target="_blank" rel="noopener noreferrer" class="source-link-tile"><b>DOKKAN.FYI <svg class="icon" aria-hidden="true"><use href="#i-external-link"></use></svg></b><span>Kits and community ratings</span></a>
+            <a href="https://dbz-dokkanbattle.fandom.com" target="_blank" rel="noopener noreferrer" class="source-link-tile"><b>Dokkan Wiki <svg class="icon" aria-hidden="true"><use href="#i-external-link"></use></svg></b><span>Event guides and drop rates</span></a>
           </aside>
         </div>
       </section>
-      <footer class="app-footer"><span>FAN-MADE DOKKAN &amp; LEGENDS COMPANION • NOT AFFILIATED WITH BANDAI NAMCO</span><span>CAPSULE LOCAL VAULT</span></footer>
+      <footer class="app-footer">Fan-made. Not affiliated with Bandai Namco.</footer>
     </main>
   </div>
 
-  <input type="file" id="import-file" class="native-file-input" accept=".json,.csv,.txt,application/json,text/csv">
-  <input type="file" id="image-file" class="native-file-input" accept="image/*" multiple>
+  <input type="file" id="import-file" class="native-file-input" tabindex="-1" aria-label="Backup file" accept=".json,.csv,.txt,application/json,text/csv">
+  <input type="file" id="image-file" class="native-file-input" tabindex="-1" aria-label="Screenshots" accept="image/*" multiple>
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
   <div id="modal-root"></div>
   <script src="js/senzu-ledger.bundle.js"></script>

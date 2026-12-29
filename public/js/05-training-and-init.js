@@ -6,9 +6,12 @@ var totalLevels=queue.reduce(function(n,c){
 var totalSA=queue.reduce(function(n,c){
   return n+Math.max(0,Number(c.targetSA||maxSA(c))-Number(c.sa));
 },0);
-$('#training-summary').innerHTML='<div class="summary-tile"><span class="summary-icon">↗</span><span class="summary-copy"><small>CARDS TO TRAIN</small><b>'+queue.length+'</b></span></div><div class="summary-tile"><span class="summary-icon mint">⚑</span><span class="summary-copy"><small>LEVELS LEFT</small><b>'+totalLevels.toLocaleString()+'</b></span></div><div class="summary-tile"><span class="summary-icon amber">✦</span><span class="summary-copy"><small>SA LEVELS LEFT</small><b>'+totalSA.toLocaleString()+'</b></span></div>';
+$('#training-summary').innerHTML=queue.length
+  ? '<b>'+queue.length+'</b> '+(queue.length===1?'card':'cards')+' below target. <b>'+totalLevels.toLocaleString()+'</b> levels and <b>'+totalSA.toLocaleString()+'</b> Super Attack levels to go.'
+  : '';
 var sort=$('#training-sort').value;
 queue.sort(function(a,b){
+  if(sort==='name')return String(a.name).localeCompare(String(b.name));
   if(sort==='level')return (maxLevel(b)-b.level)-(maxLevel(a)-a.level);
 if(sort==='sa')return (Number(b.targetSA||maxSA(b))-b.sa)-(Number(a.targetSA||maxSA(a))-a.sa);
 var pa=(maxLevel(a)-a.level)/maxLevel(a)+(Number(a.targetSA||maxSA(a))-a.sa)/maxSA(a);
@@ -18,16 +21,21 @@ return pb-pa;
 $('#upgrade-list').innerHTML=queue.map(function(c){
   var ll=Math.max(0,maxLevel(c)-Number(c.level)),sa=Math.max(0,Number(c.targetSA||maxSA(c))-Number(c.sa));
 var farmUrl='https://www.google.com/search?q='+encodeURIComponent('Dokkan Battle '+c.name+' farmable Super Attack stage');
-return '<div class="upgrade-row">'+art(c,'upgrade-unit-art')+'<div class="upgrade-copy"><b>'+esc(c.name)+'</b><small>'+esc(c.title||c.rarity+' '+c.type)+' · '+esc(c.rarity)+' '+esc(c.type)+'</small><div class="upgrade-progress"><i style="width:'+progress(c)+'%"></i></div></div><div class="upgrade-metric">LEVELS LEFT<b>'+ll+'</b></div><div class="upgrade-metric">SA LEFT<b>'+sa+'</b></div><div class="upgrade-metric">TARGET<b>LV '+maxLevel(c)+' / SA '+esc(c.targetSA||maxSA(c))+'</b></div><a class="queue-action" href="'+farmUrl+'" target="_blank" rel="noreferrer">Find SA source ↗</a><button class="queue-action" data-open-card="'+esc(c.id)+'">Edit plan</button></div>';
-}).join('') || '<div class="synergy-empty">Your box is empty or every card has reached its level and SA target.</div>';
+var goals=[];
+if(ll)goals.push('<b>'+ll+'</b> '+(ll===1?'level':'levels'));
+if(sa)goals.push('<b>'+sa+'</b> SA '+(sa===1?'level':'levels'));
+return '<div class="upgrade-row">'+art(c,'upgrade-unit-art')+'<div class="upgrade-copy"><b>'+esc(c.name)+'</b><small>'+esc(c.title||'')+'</small><small class="upgrade-type type-'+esc(String(c.type).toLowerCase())+'">'+esc(c.rarity)+' '+esc(c.type)+'</small></div><div class="upgrade-metric tabular"><span>'+goals.join(', ')+' left</span><div class="upgrade-progress"><i style="width:'+progress(c)+'%"></i></div></div><div class="upgrade-actions"><button type="button" class="btn btn-quiet" data-open-card="'+esc(c.id)+'">Update</button><a class="text-btn" href="'+farmUrl+'" target="_blank" rel="noopener noreferrer">Find SA stage '+icon('external-link')+'</a></div></div>';
+}).join('') || (state.box.length
+  ? '<div class="synergy-empty"><b>Nothing left to train.</b><p>Every card has reached its level and Super Attack target.</p></div>'
+  : '<div class="synergy-empty"><b>Your box is empty.</b><p>Add cards on the Box page and they will queue up here.</p></div>');
 $('#materials-list').innerHTML=materialRows();
 }
 function materialRows() {
-  var items=[['trainingItems','Training items','Level targets in your queue'],['trainingLocations','Training locations','Training area items / Zeni'],['grandKais','Grand Kais','For levels that cannot be farmed'],['awakeningMedals','Awakening medals','Set a count for your next awakenings']];
-return items.map(function(x){
-  var v=Number(state.resources[x[0]]||0);
-return '<div class="material-row"><span class="material-icon">'+({'trainingItems':'◈','trainingLocations':'⌖','grandKais':'✦','awakeningMedals':'◇'}[x[0]])+'</span><span><b>'+esc(x[1])+'</b><small>'+esc(x[2])+'</small></span><input class="material-qty" type="number" min="0" value="'+v+'" data-resource="'+x[0]+'" aria-label="'+esc(x[1])+' quantity"></div>';
-}).join('');
+  var items=[['trainingItems','Training items'],['trainingLocations','Training locations'],['grandKais','Grand Kais'],['awakeningMedals','Awakening medals']];
+  return items.map(function(x){
+    var v=Number(state.resources[x[0]]||0);
+    return '<label class="material-row"><span>'+esc(x[1])+'</span><input class="material-qty" type="number" min="0" value="'+v+'" data-resource="'+x[0]+'"></label>';
+  }).join('');
 }
 function initTeamFromUrl() {
   var params = new URLSearchParams(location.search), encoded = params.get('team');
@@ -35,6 +43,14 @@ function initTeamFromUrl() {
   try {
     var d = JSON.parse(decodeURIComponent(escape(atob(encoded))));
     var ids = d.ids || d.team || [];
+    // The link replaces the board, so keep what was on it.
+    if (state.team.some(Boolean) || state.friend || state.subLeader) {
+      state.savedTeams.push({
+        name: (state.teamName || 'Untitled team') + ' (before shared link)',
+        team: state.team.slice(), friend: state.friend, subLeader: state.subLeader,
+        teamMode: state.teamMode, supportMemory: state.supportMemory, savedAt: new Date().toISOString()
+      });
+    }
     state.team = ids.map(function (id) {
       return id ? String(id) : null;
     }).slice(0, 6);
@@ -44,10 +60,14 @@ function initTeamFromUrl() {
     state.subLeader = d.subLeader || null;
     state.teamMode = d.mode === 'clash' ? 'clash' : 'standard';
     state.supportMemory = d.supportMemory || null;
-    toast('Team slots loaded from the shared link.');
+    state.view = 'team';
+    toast('Shared team loaded. Your previous team is in Saved teams.', 'ok');
   } catch (_) {
-    toast('Could not read that team link.', 'error');
+    toast('That team link could not be read.', 'error');
   }
+  // Drop the parameter, or every reload would overwrite the board again.
+  params.delete('team');
+  history.replaceState(null, document.title, location.pathname + (params.toString() ? '?' + params.toString() : ''));
 }
 function initSenzuAddFromUrl() {
   var params=new URLSearchParams(location.search),refMode=params.has('senzuRef'),encoded=params.get(refMode?'senzuRef':'senzuAdd');
@@ -126,6 +146,12 @@ history.replaceState(null,document.title,location.pathname+(params.toString()?'?
 }
   }
 function init() {
+  // Wired first so the update buttons work even if something later in startup fails.
+  initLiveIntelState();
+  wireLiveIntelEvents();
+  if (storedStateUnreadable) toast('Your saved box could not be read. The original text was kept in browser storage, and nothing was deleted.', 'error');
+  var hashView = location.hash.slice(1);
+  if (VIEW_TITLES[hashView]) state.view = hashView;
   initTeamFromUrl();
 initSenzuRefsFromUrl();
 initSenzuAddFromUrl();
@@ -138,7 +164,7 @@ Object.keys(visualRefs).forEach(function(id){
 });
 }
 var portableSeedStatus=(typeof hydrateFromPortableSeed==='function')?hydrateFromPortableSeed():{applied:false,pending:false};
-if(state.dismissRibbon)$('#data-ribbon').hidden=true;
+if(state.dismissRibbon||state.box.length)$('#data-ribbon').hidden=true;
 enrichBoxFromCatalog();
 save();
 renderBox();
@@ -151,9 +177,9 @@ if(portableSeedStatus.applied){
   var banner=document.createElement('div');
   banner.className='data-ribbon portable-seed-banner';
   banner.id='portable-seed-banner';
-  banner.innerHTML='<span class="ribbon-icon">◈</span><span><b>Shared Senzu snapshot detected.</b> This file includes '+seedBox.length+' character'+(seedBox.length===1?'':'s')+(Array.isArray(sb.savedTeams)&&sb.savedTeams.length?' and '+sb.savedTeams.length+' saved team'+(sb.savedTeams.length===1?'':'s'):'')+'. Keep your local box, merge new cards, or load the shared box?</span><span class="seed-banner-actions"><button type="button" class="btn btn-quiet" id="seed-merge-btn">Merge new</button><button type="button" class="btn btn-primary" id="seed-replace-btn">Load shared</button><button type="button" class="icon-btn" id="seed-dismiss-btn" aria-label="Dismiss">×</button></span>';
+  banner.innerHTML='<span><b>This file came with a box.</b> It holds '+seedBox.length+' character'+(seedBox.length===1?'':'s')+(Array.isArray(sb.savedTeams)&&sb.savedTeams.length?' and '+sb.savedTeams.length+' saved team'+(sb.savedTeams.length===1?'':'s'):'')+'. Your own box is untouched so far.</span><span class="seed-banner-actions"><button type="button" class="btn btn-quiet" id="seed-merge-btn">Add the missing cards</button><button type="button" class="btn btn-primary" id="seed-replace-btn">Replace my box</button><button type="button" class="icon-btn" id="seed-dismiss-btn" aria-label="Dismiss">'+icon('x')+'</button></span>';
   var boxView=$('#view-box');
-  if(boxView)boxView.insertBefore(banner,boxView.querySelector('.stats-row'));
+  if(boxView)boxView.insertBefore(banner,boxView.firstChild);
   var markSeedHandled=function(){
     state._appliedPortableExports=Array.isArray(state._appliedPortableExports)?state._appliedPortableExports:[];
     if(pendingSeed.exportId&&state._appliedPortableExports.indexOf(pendingSeed.exportId)<0)state._appliedPortableExports.push(pendingSeed.exportId);
@@ -177,6 +203,7 @@ if(portableSeedStatus.applied){
     toast('Merged '+added+' new card'+(added===1?'':'s')+' from shared snapshot.','ok');
   };
   $('#seed-replace-btn').onclick=function(){
+    withUndo('Shared box loaded.',function(){
     state.box=seedBox.map(typed);
     state.team=Array.isArray(sb.team)?sb.team.slice(0,6):[null,null,null,null,null,null];
     while(state.team.length<6)state.team.push(null);
@@ -189,10 +216,9 @@ if(portableSeedStatus.applied){
     state.resources=sb.resources?Object.assign({},sb.resources):{};
     markSeedHandled();
     enrichBoxFromCatalog();
-    save();
+    });
     renderBox();
     renderTeam();
-    toast('Loaded shared Senzu box and teams.','ok');
   };
   $('#seed-dismiss-btn').onclick=function(){
     markSeedHandled();
@@ -204,30 +230,33 @@ $$('.nav-item[data-view]').forEach(function(b){
   setView(b.dataset.view);
 };
 });
-$('#add-unit').onclick=openAddModal;
-    // These optional empty-state actions are not present in the current HTML.
-    // Guard them so one missing optional element cannot abort app initialization.
-    var emptyImport=$('#empty-import');
-if(emptyImport)emptyImport.onclick=openImport;
-$('#import-nav').onclick=openImport;
-$('#export-nav').onclick=openExport;
-var emptyCatalog=$('#empty-catalog');
-if(emptyCatalog)emptyCatalog.onclick=function(){
-  loadCatalog(false);
+var bindAll=function(sel,ev,fn){
+  $$(sel).forEach(function(el){ el.addEventListener(ev,fn); });
 };
-$('#catalog-load').onclick=function(){
-  loadCatalog(false);
-};
-$('#ribbon-dismiss').onclick=function(){
+bindAll('#add-unit','click',openAddModal);
+bindAll('#import-nav,#empty-import,#box-import','click',openImport);
+bindAll('#export-nav,#box-export','click',openExport);
+bindAll('#catalog-load','click',function(){ loadCatalog(false); });
+bindAll('#ribbon-dismiss','click',function(){
   state.dismissRibbon=true;
-$('#data-ribbon').hidden=true;
-save();
-};
-$('#box-search').oninput=renderBox;
-$('#box-sort').onchange=renderBox;
+  $('#data-ribbon').hidden=true;
+  save();
+});
+var radarEl=$('#box-radar');
+if(radarEl)radarEl.addEventListener('click',function(e){
+  var blip=e.target.closest('[data-card-id]');
+  if(blip){ openDetails(blip.dataset.cardId); return; }
+  var sector=e.target.closest('[data-radar-type]');
+  if(!sector)return;
+  state.filters.type=state.filters.type===sector.dataset.radarType?'':sector.dataset.radarType;
+  renderBox();
+  save();
+});
+bindAll('#box-search','input',renderBox);
+bindAll('#box-sort','change',renderBox);
 $$('[data-filter-type]').forEach(function(b){
   b.onclick=function(){
-    state.filters.type=b.dataset.filterType||'';
+    state.filters.type=state.filters.type===b.dataset.filterType?'':(b.dataset.filterType||'');
     renderBox();
     save();
   };
@@ -249,12 +278,14 @@ $$('[data-filter-rarity]').forEach(function(b){
     };
   }
 });
-$('#filter-clear').onclick=function(){
+bindAll('#filter-clear','click',function(){
   state.filters={
   type:'',class:'',rarity:'',progress:''};
+var search=$('#box-search');
+if(search)search.value='';
 renderBox();
 save();
-};
+});
 $$('.view-toggle button').forEach(function(b){
   b.onclick=function(){
   state.layout=b.dataset.layout;
@@ -278,11 +309,13 @@ if(card){
 }
 else openDetails(card.dataset.cardId);
 }});
-$('#select-team-mode').onclick=function(){
+bindAll('#select-team-mode','click',function(){
   teamSelectMode=!teamSelectMode;
-this.innerHTML=teamSelectMode?'Done selecting <span>✓</span>':'Select for team <span>↗</span>';
-toast(teamSelectMode?'Select a box card to place it in the next open team slot.':'Team selection mode closed.');
-};
+this.textContent=teamSelectMode?'Done':'Pick for team';
+this.setAttribute('aria-pressed',String(teamSelectMode));
+$('#card-grid').classList.toggle('is-picking',teamSelectMode);
+if(teamSelectMode)toast('Click a card to put it in the next open team slot.');
+});
 var nameInput = $('#team-name-input');
 if (nameInput) {
   nameInput.addEventListener('input', function () {
@@ -301,7 +334,7 @@ $$('[data-team-mode]').forEach(function (btn) {
     hoverLinkTooltipEdge = null;
     save();
     renderTeam();
-    toast(nextMode === 'clash' ? 'Switched to Ultimate Clash mode (Sub-Leader).' : 'Switched to Standard mode (Friend Lead).', 'ok');
+    toast(nextMode === 'clash' ? 'Ultimate Clash: the second leader is your own card.' : 'Standard: the second leader is a friend.', 'ok');
   };
 });
 
@@ -368,7 +401,7 @@ if (teamSlotsEl) {
     suppressPickClickUntil = Date.now() + 260;
     save();
     renderTeam();
-    toast(hadTargetUnit ? 'Swapped slot positions.' : 'Moved unit to slot.', 'ok');
+    toast(hadTargetUnit ? 'Cards swapped.' : 'Card moved.', 'ok');
     return true;
   };
 
@@ -566,14 +599,14 @@ if (teamSlotsEl) {
       var sk = swp.dataset.swapKey;
       if (swapSourceSlot === null) {
         swapSourceSlot = sk;
-        toast('Select another slot on the board to swap positions.');
+        toast('Now pick the slot to swap it with.');
       } else if (String(swapSourceSlot) === sk) {
         swapSourceSlot = null;
       } else {
         swapTeamSlots(swapSourceSlot, sk);
         swapSourceSlot = null;
         save();
-        toast('Rotation slots swapped.', 'ok');
+        toast('Cards swapped.', 'ok');
       }
       renderTeam();
       return;
@@ -588,7 +621,7 @@ if (teamSlotsEl) {
         swapSourceSlot = null;
         save();
         renderTeam();
-        toast('Rotation slots swapped.', 'ok');
+        toast('Cards swapped.', 'ok');
         return;
       }
       swapSourceSlot = null;
@@ -651,16 +684,17 @@ var closeMoreMenu = function () {
 if ($('#team-clear')) {
   $('#team-clear').onclick = function () {
     closeMoreMenu();
-    state.team = [null, null, null, null, null, null];
-    state.friend = null;
-    state.subLeader = null;
-    state.supportMemory = null;
+    if (!state.team.some(Boolean) && !state.friend && !state.subLeader && !state.supportMemory) return;
+    withUndo('Team cleared.', function () {
+      state.team = [null, null, null, null, null, null];
+      state.friend = null;
+      state.subLeader = null;
+      state.supportMemory = null;
+    });
     activeSlot = null;
     swapSourceSlot = null;
     activeLinkTooltipEdge = null;
-    save();
     renderTeam();
-    toast('Team board cleared.');
   };
 }
 if ($('#team-friend')) {
@@ -685,23 +719,21 @@ if ($('#team-suggest')) {
       return Number(b.cost || 0) - Number(a.cost || 0);
     });
     if (!leaders.length) {
-      toast('No leader-skill text is loaded yet.', 'error');
+      toast('No leader skills are loaded yet. Load the card catalog on the Box page.', 'error');
       return;
     }
     var c = leaders[0];
+    var already = state.team.indexOf(String(c.id));
+    if (already > 0) state.team[already] = state.team[0];
     state.team[0] = String(c.id);
     if (state.teamMode !== 'clash' && !state.friend) state.friend = String(c.id);
     save();
     renderTeam();
-    toast('Suggested ' + c.name + ' as leader.', 'ok');
+    toast(c.name + ' set as leader: the highest-cost card you own with a leader skill.', 'ok');
   };
 }
 
-$('#training-sort').onchange=renderTraining;
-$('#refresh-plan').onclick=function(){
-  renderTraining();
-toast('Training queue refreshed.');
-};
+bindAll('#training-sort','change',renderTraining);
 $('#materials-list').addEventListener('input',function(e){
   var el=e.target.closest('[data-resource]');
 if(!el)return;
@@ -719,29 +751,68 @@ cursorSelect.addEventListener('change',function(){
   state.cursorSkin=Object.prototype.hasOwnProperty.call(CURSOR_SKINS,cursorSelect.value)?cursorSelect.value:'orange';
 applyCursorSkin(state.cursorSkin);
 save();
-toast('Cursor skin changed.','ok');
 });
 }
-    $('#help-open').onclick=function(){
-  showModal('How to use your box','QUICK GUIDE', '<div class="kit-block"><h3>1 · BRING IN YOUR BOX</h3><p>Import a JSON/CSV card list, or load the community catalog and add owned characters by name. A screenshot OCR assist can read visible names. Most in-game box grids show art without a readable name, so for those use a visual matcher that exports card IDs.</p></div><div class="kit-block"><h3>2 · REVIEW EVERY CARD</h3><p>Open a card to edit level, SA target, copies, Hidden Potential, link level, stats, notes, and EZA state. The character-kit tab displays any kit fields in the imported record.</p></div><div class="kit-block"><h3>3 · BUILD AND TRAIN</h3><p>Click any slot on the 3×3 Rotation Board to choose a unit, compare Link Web badges across floaters, switch between Standard and Ultimate Clash modes, and inspect Leader coverage on the right panel.</p></div><div class="import-note">The bundled community catalog is an optional UR/LR card feed; it is not a complete game dump. Your imported cards and progress remain in this browser. Export backups regularly.</div>');
-};
+bindAll('#help-open','click',function(){
+  showModal('How it works','','<ol class="help-steps">'+
+    '<li><b>Fill your box.</b> Add cards by name, import a backup, or read them from screenshots. Loading the card catalog fills in kits and art.</li>'+
+    '<li><b>Set each card\'s progress.</b> Open a card and choose My progress. The radar shows what is left: dots at the centre are done.</li>'+
+    '<li><b>Build a team.</b> Click a slot to fill it. Numbers between slots are shared link skills.</li>'+
+    '<li><b>Update events, summons and news.</b> Nothing is fetched until you press Update.</li></ol>'+
+    '<p class="import-note">Everything is saved in this browser only, and the app never asks for your game login. Download a backup now and then.</p>'+
+    '<p class="help-keys"><kbd>/</kbd> search <kbd>N</kbd> add a card <kbd>Esc</kbd> close</p>');
+});
 document.addEventListener('keydown',function(e){
-  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){
-  e.preventDefault();
-openAddModal();
-}
-if(e.key==='Escape'){
+  var typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName||'');
+  if(!typing&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!$('#modal-root').firstChild){
+    if(e.key==='/'){
+      var search=$('.view.active input[type="search"]');
+      if(search){ e.preventDefault(); search.focus(); }
+    }
+    if(e.key==='n'||e.key==='N'){ e.preventDefault(); openAddModal(); }
+  }
+  if((e.key==='Enter'||e.key===' ')&&e.target.classList&&e.target.classList.contains('file-picker-label')){
+    e.preventDefault();
+    e.target.click();
+  }
+  // Escape closes only the top layer.
+  if(e.key!=='Escape')return;
+  if(document.getElementById('tv-preview-overlay')){ closeTvPreview(); return; }
+  if(document.getElementById('dossier-compat-popover')){ removeCompatPopover(); return; }
+  if($('#modal-root').firstChild){ closeModal(); return; }
   closeMoreMenu();
   if(activeLinkTooltipEdge){activeLinkTooltipEdge=null;drawRotationSvgLines();}
-  closeModal();
-}
 });
-renderStats();
+// One place that makes every dialog behave: page behind is inert, focus moves in, then back to the opener.
+var dialogOpener=null;
+new MutationObserver(function(){
+  var root=$('#modal-root'), shell=$('.app-shell'), open=Boolean(root.firstChild);
+  if(open&&!shell.inert){
+    dialogOpener=document.activeElement;
+    shell.inert=true;
+    document.documentElement.classList.add('has-dialog');
+  }else if(!open&&shell.inert){
+    shell.inert=false;
+    document.documentElement.classList.remove('has-dialog');
+    var id=dialogOpener&&dialogOpener.dataset&&dialogOpener.dataset.cardId;
+    var back=dialogOpener&&dialogOpener.isConnected?dialogOpener:(id&&$('.character-card[data-card-id="'+(window.CSS?CSS.escape(id):id)+'"]'));
+    if(back)back.focus({preventScroll:true});
+  }
+  if(open&&!root.contains(document.activeElement)){
+    var first=$('[data-detail-tab].active, .modal-content input, .modal-close, button',root);
+    if(first)first.focus({preventScroll:true});
+  }
+}).observe($('#modal-root'),{childList:true});
+window.addEventListener('hashchange',function(){
+  var next=location.hash.slice(1);
+  if(VIEW_TITLES[next]&&next!==activeView)setView(next);
+});
 if(cursorSettingFromUrl)save();
-if(typeof initLiveIntelState==='function')initLiveIntelState();
-if(typeof updateIntelBadges==='function')updateIntelBadges();
-if(typeof wireLiveIntelEvents==='function')wireLiveIntelEvents();
+updateIntelBadges();
+renderIntelStatus();
+var startView=VIEW_TITLES[state.view]?state.view:'box';
+history.replaceState(null,'',location.pathname+location.search+'#'+startView);
+setView(startView);
 }
   init();
 })();
-

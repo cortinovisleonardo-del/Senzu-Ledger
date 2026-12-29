@@ -15,6 +15,10 @@ var $ = function (s, root) {
 var $$ = function (s, root) {
   return Array.prototype.slice.call((root || document).querySelectorAll(s));
 };
+// Icons live in the sprite at the top of index.html (Lucide, ISC licence).
+function icon(name) {
+  return '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
+}
 var blankState = function () {
   return {
   box: [], catalog: [], team: [null,null,null,null,null,null], friend: null, subLeader: null, teamMode: 'standard', supportMemory: null, teamName: 'Untitled team', savedTeams: [], resources: {}, filters: {
@@ -22,10 +26,18 @@ var blankState = function () {
   region: 'global', oracleFeedUrl: '', oracleFeedToken: '', intelSyncSource: 'auto', simAudio: true};
 };
 var state;
+var storedStateRaw = null;
+var storedStateUnreadable = false;
 try {
-  state = Object.assign(blankState(), JSON.parse(localStorage.getItem(STORAGE) || '{}'));
+  storedStateRaw = localStorage.getItem(STORAGE);
+  state = Object.assign(blankState(), JSON.parse(storedStateRaw || '{}'));
 } catch (_) {
   state = blankState();
+  // An unreadable save must survive the next save(): keep the raw text under its own key.
+  if (storedStateRaw) {
+    storedStateUnreadable = true;
+    try { localStorage.setItem(STORAGE + '-unreadable-' + Date.now(), storedStateRaw); } catch (_e) {}
+  }
 }
 var visualRefs={};
 try{
@@ -633,27 +645,82 @@ function findCompatibleBoxUnits(sourceCard, kind, value, boxList) {
   });
   return matches;
 }
+var SESSION_ONLY_KEYS = ['intelData', 'selectedEvent', 'selectedBanner', 'summonSession'];
+function teamUnitIds() {
+  var ids = {};
+  [state].concat(state.savedTeams || []).forEach(function (t) {
+    if (!t) return;
+    (t.team || t.ids || []).concat([t.friend, t.subLeader]).forEach(function (id) {
+      if (id) ids[String(id)] = true;
+    });
+  });
+  return ids;
+}
+function persistedState() {
+  var snapshot = Object.assign({}, state);
+  SESSION_ONLY_KEYS.forEach(function (k) { delete snapshot[k]; });
+  var clean = function (c) {
+    var out = {};
+    Object.keys(c).forEach(function (k) { if (k.charAt(0) !== '_') out[k] = c[k]; });
+    return out;
+  };
+  var needed = teamUnitIds();
+  snapshot.box = state.box.map(clean);
+  // The catalog is reloaded on demand; only units a team points at that are not owned must be kept.
+  snapshot.catalog = state.catalog.filter(function (c) {
+    return needed[String(c.id)] && !ownedById(c.id);
+  }).map(clean);
+  return snapshot;
+}
 function save() {
+  var savedAt = $('#save-time');
   try {
-  var snapshot=Object.assign({},state,{
-  catalog:[]});
-localStorage.setItem(STORAGE, JSON.stringify(snapshot));
-} catch (e) {
-  toast('Browser storage is full. Export a backup before continuing.', 'error');
+    localStorage.setItem(STORAGE, JSON.stringify(persistedState()));
+    if (savedAt) savedAt.textContent = 'Saved ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch (e) {
+    if (savedAt) savedAt.textContent = 'Not saved';
+    toast('This change was not saved: browser storage is full. Export a backup now.', 'error');
+  }
+  renderStats();
 }
-var now = new Date();
-$('#save-time').textContent = now.toLocaleTimeString([], {
-  hour:'2-digit',minute:'2-digit'});
-renderStats();
-}
-function toast(msg, kind) {
+// kind: 'ok' | 'amber' | 'error'. Errors stay until dismissed. action: { label, run }.
+function toast(msg, kind, action) {
+  var stack = $('#toast-stack');
+  if (!stack) return;
   var n = document.createElement('div');
-n.className = 'toast ' + (kind || '');
-n.textContent = msg;
-$('#toast-stack').appendChild(n);
-setTimeout(function () {
-  n.remove();
-}, 3200);
+  n.className = 'toast ' + (kind || '');
+  n.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  var text = document.createElement('span');
+  text.textContent = msg;
+  n.appendChild(text);
+  var button = function (label, cls, run) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = label;
+    b.onclick = function () { n.remove(); if (run) run(); };
+    n.appendChild(b);
+  };
+  if (action) button(action.label, 'toast-action', action.run);
+  if (kind === 'error') button('Dismiss', 'toast-action');
+  $$('.toast', stack).forEach(function (old) {
+    if (old.firstChild && old.firstChild.textContent === msg) old.remove();
+  });
+  stack.appendChild(n);
+  if (kind !== 'error') setTimeout(function () { n.remove(); }, action ? 8000 : 4000);
+}
+// Runs a destructive change on the ledger and offers to put things back.
+function withUndo(msg, change) {
+  var before = JSON.stringify({ box: state.box, team: state.team, friend: state.friend, subLeader: state.subLeader, supportMemory: state.supportMemory, teamName: state.teamName, teamMode: state.teamMode, savedTeams: state.savedTeams });
+  change();
+  save();
+  toast(msg, 'ok', { label: 'Undo', run: function () {
+    Object.assign(state, JSON.parse(before));
+    save();
+    renderBox();
+    renderTeam();
+    renderTraining();
+  } });
 }
 function maxLevel(c) {
   return Number(c.maxLevel || c.levelCap || (String(c.rarity).toUpperCase() === 'LR' ? 150 : 120));
@@ -858,7 +925,7 @@ return {
       categories: Array.isArray(c.categories) ? c.categories : splitList(c.categories),
       kiMeter: Array.isArray(c.kiMeter) ? c.kiMeter : [],
       stats: {
-  hp:c.maxLevelHP || c.maxHP || '', atk:c.maxLevelAttack || c.maxAttack || '', def:c.maxDefence || c.maxDefense || ''},
+  hp:c.maxLevelHP || c.maxHP || (c.stats && c.stats.hp) || '', atk:c.maxLevelAttack || c.maxAttack || (c.stats && c.stats.atk) || '', def:c.maxDefence || c.maxDefense || (c.stats && c.stats.def) || ''},
       level: num(c.level || c.currentLevel, 1), sa: num(c.sa || c.saLevel || c.superAttackLevel, 1),
       targetSA: num(c.targetSA || c.targetSa, num(c.maxSALevel || c.maxSa, String(rar).toUpperCase()==='LR' ? 20 : 10)),
       copies: num(c.copies || c.dupes || c.duplicateCount, 1), potential: num(c.potential || c.hiddenPotential, 0),

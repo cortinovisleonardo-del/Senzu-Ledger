@@ -25,7 +25,7 @@ fyiScanLegacySinglePage=false;
 fyiScanSeenIds={};
 fyiSearchType='';
 fyiSearchRarity='';
-showModal('Add a character','CARD CATALOG', '<div class="fyi-search-note"><span class="fyi-live-dot"></span><span><b>Search all DOKKAN.FYI characters</b><small>Progressively scans every matching page across DOKKAN.FYI and pairs Alternate Art variants automatically.</small></span></div><div class="search-modal-input"><input id="catalog-search-input" placeholder="Search by character name or title..." autocomplete="off"><button class="btn btn-quiet" id="manual-add">Add manually</button></div><div class="catalog-filter-row"><label>TYPE <select id="catalog-type-filter"><option value="">Any type</option><option>AGL</option><option>TEQ</option><option>INT</option><option>STR</option><option>PHY</option></select></label><label>RARITY <select id="catalog-rarity-filter"><option value="">Any rarity</option><option>LR</option><option>UR</option><option>SSR</option><option>SR</option><option>R</option><option>N</option></select></label><span id="fyi-search-status" class="fyi-search-status">Type at least 2 characters to scan the live database.</span><button type="button" class="btn btn-quiet fyi-stop-btn" id="fyi-stop-scan" hidden>Stop scan</button></div><div class="search-results fyi-search-results" id="catalog-results"></div><div class="modal-actions"><button class="text-btn" id="search-load-catalog">Load / refresh offline catalog</button><button class="btn btn-quiet" id="download-latest-catalog">Download latest character list</button></div>',true);
+showModal('Add a card','', '<div class="search-modal-input"><input id="catalog-search-input" placeholder="Name, title, or DOKKAN.FYI card ID" aria-label="Search cards" autocomplete="off"><button class="btn btn-quiet" id="manual-add">Add manually</button></div><div class="catalog-filter-row"><label>Type <select id="catalog-type-filter"><option value="">Any type</option><option>AGL</option><option>TEQ</option><option>INT</option><option>STR</option><option>PHY</option></select></label><label>Rarity <select id="catalog-rarity-filter"><option value="">Any rarity</option><option>LR</option><option>UR</option><option>SSR</option><option>SR</option><option>R</option><option>N</option></select></label><span id="fyi-search-status" class="fyi-search-status"></span><button type="button" class="btn btn-quiet fyi-stop-btn" id="fyi-stop-scan" hidden>Stop scan</button></div><div class="search-results fyi-search-results" id="catalog-results"></div><div class="modal-actions"><button class="text-btn" id="search-load-catalog">Load the offline catalog</button><button class="btn btn-quiet" id="download-latest-catalog">Save the catalog as a file</button></div>',true);
 $('#catalog-search-input').focus();
 $('#catalog-search-input').oninput=function(){
   currentSearch=this.value;
@@ -644,7 +644,7 @@ function renderSearchResults(q) {
     }else if(fyiSearchStatus==='ready'){
       if(results.length>0){
         if(fyiScanLegacySinglePage){
-          statusText=results.length+' unit'+(results.length===1?'':'s')+' (stale port-43871 helper running — re-run ai_studio_code.ps1 to restart it, or launch Senzu-Ledger-Shareable.exe)'+(altMerges>0?' · '+altMerges+' alt-art merged':'');
+          statusText=results.length+' unit'+(results.length===1?'':'s')+' (first page only: an old helper is running, so close it and open the latest app)'+(altMerges>0?' · '+altMerges+' alt-art merged':'');
         }else{
           statusText=results.length+' unit'+(results.length===1?'':'s')+' found across '+Math.max(1,fyiScanPage)+' page'+(fyiScanPage===1?'':'s')+(altMerges>0?' · '+altMerges+' alt-art merged':'')+(fyiScanHasMore?' · more available':'');
         }
@@ -653,26 +653,26 @@ function renderSearchResults(q) {
       }
     }else if(fyiSearchStatus==='offline'){
       statusText=results.length
-        ? results.length+' offline catalog match'+(results.length===1?'':'es')+' · Paste a DOKKAN.FYI URL/ID or run via EXE for live scan'
-        : 'Offline catalog mode · Load catalog below, paste a DOKKAN.FYI card ID/URL, or run via EXE for live scan';
+        ? results.length+' offline catalog match'+(results.length===1?'':'es')+' from the offline catalog'
+        : 'Live search needs the Windows app. Here you can load the offline catalog below, or paste a DOKKAN.FYI card ID.';
     }else if(fyiSearchStatus==='error'){
-      statusText=results.length?results.length+' offline catalog matches found':'Could not reach DOKKAN.FYI right now. Showing offline catalog matches.';
+      statusText=results.length?results.length+' offline catalog matches found':'DOKKAN.FYI did not answer, and the offline catalog has no match.';
     }else{
-      statusText='Type at least 2 characters or paste a DOKKAN.FYI card ID/URL to search.';
+      statusText='Type at least two letters.';
     }
     status.textContent=statusText;
     status.dataset.state=fyiSearchStatus;
   }
   if(!results.length){
-    resultsEl.innerHTML='<div class="fyi-search-empty"><b>'+(fyiSearchStatus==='loading'||fyiSearchStatus==='scanning'?'Scanning DOKKAN.FYI…':'No matching characters yet')+'</b><span>'+(fyiSearchStatus==='error'?'Check your connection and retry.':'Try a shorter name or choose another type / rarity.')+'</span></div>';
+    resultsEl.innerHTML='<div class="fyi-search-empty"><b>'+(fyiSearchStatus==='loading'||fyiSearchStatus==='scanning'?'Searching DOKKAN.FYI…':norm(currentSearch).length<2?'Search for a card you own':'No cards found')+'</b><span>'+(fyiSearchStatus==='error'?'Check your connection and retry.':norm(currentSearch).length<2?'Every match can be added straight to your box.':'Try a shorter name, or another type or rarity.')+'</span></div>';
     return;
   }
   resultsEl.innerHTML=results.map(function(c){
     var owned=ownedById(c.id), skill=c.ezaPassive||c.passive||c.standbySkill||c.activeSkill||c.ezaActiveSkill||c.ezaSuperAttack||c.superAttack||'';
     var animTags=typeof getCardAnimationTags==='function'?getCardAnimationTags(c):[];
-    var altBadgeHtml=(c.altArt&&c.altArt.id)?'<i class="fyi-alt-tag" title="Includes Alternate Art (ID '+esc(c.altArt.id)+')">ALT ART</i>':'';
-    var tagHtml=altBadgeHtml+animTags.map(function(tag){ return '<i>'+esc(tag)+'</i>'; }).join('')+((c.animations||[]).length?'<i>'+c.animations.length+' VIDEOS</i>':'');
-    return '<button class="search-result fyi-search-card" data-catalog-id="'+esc(c.id)+'">'+art(c,'picker-thumb')+'<span class="fyi-result-copy"><b title="'+esc(c.name)+'">'+esc(c.name)+'</b><small>'+esc(c.title||'Character')+' &middot; '+esc(c.rarity)+' '+esc(c.type)+' &middot; '+esc(c.unitClass||'')+' &middot; ID '+esc(c.id)+(c.altArt&&c.altArt.id?' / '+esc(c.altArt.id):'')+'</small>'+(skill?'<span class="fyi-result-preview">'+esc(skill.slice(0,145))+(skill.length>145?'...':'')+'</span>':'')+(tagHtml?'<span class="fyi-result-tags">'+tagHtml+'</span>':'')+'</span><span class="result-add">'+(owned?'Owned &middot; + copy':'&#43; Add')+'</span></button>';
+    var altBadgeHtml=(c.altArt&&c.altArt.id)?'<i class="fyi-alt-tag" title="Includes Alternate Art (ID '+esc(c.altArt.id)+')">Alternate art</i>':'';
+    var tagHtml=altBadgeHtml+animTags.map(function(tag){ return '<i>'+esc(tag)+'</i>'; }).join('')+((c.animations||[]).length?'<i>'+c.animations.length+' videos</i>':'');
+    return '<button class="search-result fyi-search-card" data-catalog-id="'+esc(c.id)+'">'+art(c,'picker-thumb')+'<span class="fyi-result-copy"><b title="'+esc(c.name)+'">'+esc(c.name)+'</b><small>'+esc(c.title||'Character')+' &middot; '+esc(c.rarity)+' '+esc(c.type)+' &middot; '+esc(c.unitClass||'')+' &middot; ID '+esc(c.id)+(c.altArt&&c.altArt.id?' / '+esc(c.altArt.id):'')+'</small>'+(skill?'<span class="fyi-result-preview">'+esc(skill.slice(0,145))+(skill.length>145?'...':'')+'</span>':'')+(tagHtml?'<span class="fyi-result-tags">'+tagHtml+'</span>':'')+'</span><span class="result-add">'+(owned?'Add a copy':'Add')+'</span></button>';
   }).join('');
   $$('[data-catalog-id]').forEach(function(b){
     b.onclick=function(){
@@ -707,7 +707,7 @@ if(activeView==='training')renderTraining();
 renderSearchResults(currentSearch);
 }
 function openManualAdd() {
-  showModal('Add a card manually','CUSTOM CARD', '<div class="stat-editor-grid">'+fieldInput('Character name','manualName','','text')+fieldInput('Card title','manualTitle','','text')+fieldSelect('Type','manualType','AGL',[['AGL','AGL'],['TEQ','TEQ'],['INT','INT'],['STR','STR'],['PHY','PHY']])+fieldSelect('Rarity','manualRarity','UR',[['LR','LR'],['UR','UR'],['SSR','SSR'],['SR','SR']])+fieldInput('Max level','manualMaxLevel',120,'number',1,999)+fieldInput('Max SA','manualMaxSA',10,'number',1,99)+'</div><div class="import-note">Manual records stay editable. Add a catalog import later to fill in the full kit and image.</div><div class="modal-actions"><button class="btn btn-primary" id="manual-save">Add to my box</button></div>');
+  showModal('Add a card manually','', '<div class="stat-editor-grid">'+fieldInput('Character name','manualName','','text')+fieldInput('Card title','manualTitle','','text')+fieldSelect('Type','manualType','AGL',[['AGL','AGL'],['TEQ','TEQ'],['INT','INT'],['STR','STR'],['PHY','PHY']])+fieldSelect('Rarity','manualRarity','UR',[['LR','LR'],['UR','UR'],['SSR','SSR'],['SR','SR']])+fieldInput('Max level','manualMaxLevel',120,'number',1,999)+fieldInput('Max SA','manualMaxSA',10,'number',1,99)+'</div><div class="import-note">You can change these later. The card art and kit fill in only for cards the catalog knows.</div><div class="modal-actions"><button class="btn btn-primary" id="manual-save">Add to my box</button></div>');
 $('#manual-save').onclick=function(){
   var root=$('#modal-root'), obj={
   id:'custom-'+Date.now(),name:$('[data-edit="manualName"]',root).value.trim(),title:$('[data-edit="manualTitle"]',root).value,type:$('[data-edit="manualType"]',root).value,rarity:$('[data-edit="manualRarity"]',root).value,maxLevel:Number($('[data-edit="manualMaxLevel"]',root).value),maxSALevel:Number($('[data-edit="manualMaxSA"]',root).value)};
@@ -766,7 +766,7 @@ save();
 renderBox();
 renderTeam();
 $('#data-ribbon').hidden=false;
-$('#data-ribbon').innerHTML='<span class="ribbon-icon">✓</span><span><b>'+state.catalog.length.toLocaleString()+' catalog records loaded.</b> This community feed covers UR/LR cards;keep any other records in your imported box. Card images and kits are sourced from the feed.</span><button id="ribbon-dismiss" aria-label="Dismiss">×</button>';
+$('#data-ribbon').innerHTML='<span><b>'+state.catalog.length.toLocaleString()+' cards loaded.</b> Kits and art are filled in for the cards you own. The catalog covers LR and UR only, and is reloaded when you ask for it.</span><button class="icon-btn" id="ribbon-dismiss" aria-label="Dismiss">'+icon('x')+'</button>';
 $('#ribbon-dismiss').onclick=function(){
   state.dismissRibbon=true;
 $('#data-ribbon').hidden=true;
@@ -781,32 +781,32 @@ if(downloadAfter)downloadCatalogJson(state.catalog);
 try {
   window.open(liveUrl,'_blank','noopener');
 } catch (_) {}
-        toast('The in-app feed is unavailable. Opened the live character database;use Add manually to enter a new card.','error');
+        toast('The catalog is unavailable, so the DOKKAN.FYI list was opened instead.','error');
 }
 else {
-  toast('Could not load the community catalog: '+(e.message||'network or CORS issue')+'. Import a backup or add cards manually.', 'error');
+  toast('The card catalog did not load ('+(e.message||'network error')+'). Your box is unchanged; try again, or add cards by hand.', 'error');
 }
 if(!fromStartup) $('#data-ribbon').hidden=false;
 } finally {
   catalogLoading=false;
 if(btn){
   btn.disabled=false;
-btn.innerHTML='<span>↻</span> Load card catalog';
+btn.textContent='Load card catalog';
 }
     }
   }
 function removeOwned(id) {
-  state.box=state.box.filter(function(c){
-  return String(c.id)!==String(id);
-});
-state.team=state.team.map(function(x){
-  return String(x)===String(id)?null:x;
-});
-if(String(state.friend)===String(id))state.friend=null;
-save();
-renderBox();
-renderTeam();
-renderTraining();
-toast('Character removed from your box.');
+  var sid=String(id), card=ownedById(sid);
+  if(!card)return;
+  var keep=function(x){ return String(x)===sid?null:x; };
+  withUndo(card.name+' removed from your box.',function(){
+    state.box=state.box.filter(function(c){ return c!==card; });
+    state.team=state.team.map(keep);
+    state.friend=keep(state.friend);
+    state.subLeader=keep(state.subLeader);
+  });
+  renderBox();
+  renderTeam();
+  renderTraining();
 }
 

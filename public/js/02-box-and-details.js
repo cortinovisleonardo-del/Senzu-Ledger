@@ -2,16 +2,23 @@
     return '';
   }
 
+  // Shown on a card whose picture is missing: "Super Saiyan 2 Vegeta" reads as "SV".
+  function cardMonogram(name) {
+    var words = String(name || '').replace(/\([^)]*\)/g, ' ').match(/[A-Za-z\u00c0-\u024f]+/g) || [];
+    if (!words.length) return '?';
+    return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
+  }
+
   function palette(c) {
     var t = String((c && c.type) || '').toUpperCase();
     var map = {
-      AGL: ['#4f8eff', '#1c355c'],
-      TEQ: ['#54d29b', '#183b32'],
-      INT: ['#a97eff', '#2e214d'],
-      STR: ['#ff7171', '#481d25'],
-      PHY: ['#f4bd55', '#42331a']
+      AGL: ['#3f86d8', '#123258'],
+      TEQ: ['#3aa564', '#113f25'],
+      INT: ['#8f62cf', '#34205a'],
+      STR: ['#d9483f', '#571713'],
+      PHY: ['#e0912f', '#573410']
     };
-    var pair = map[t] || ['#536da0', '#233b5b'];
+    var pair = map[t] || ['#5f7a6b', '#22382c'];
     return ' style="--art-a:' + pair[0] + ';--art-b:' + pair[1] + '"';
   }
 
@@ -111,7 +118,7 @@
 
   function art(c, cls) {
     var className = cls || 'card-art';
-    return '<div class="' + esc(className) + '"' + palette(c) + '>' + artImgTag(c) + '<span class="art-initial" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" opacity="0.4"><circle cx="12" cy="8" r="4"/><path d="M6 20v-2a6 6 0 0 1 12 0v2"/></svg></span></div>';
+    return '<div class="' + esc(className) + '"' + palette(c) + '>' + artImgTag(c) + '<span class="art-initial" aria-hidden="true">' + esc(cardMonogram(c && c.name)) + '</span></div>';
   }
 
   function needsWork(c) {
@@ -127,42 +134,77 @@
     return Math.round(((lvRatio + saRatio) / 2) * 100);
   }
 
+  var RADAR_TYPES = ['AGL', 'TEQ', 'INT', 'STR', 'PHY'];
+
+  // Every owned card is a dot: the slice is its type, the distance from the centre is what is left to train.
+  function radarSvg(cards, activeType) {
+    var C = 150, R = 136, step = (Math.PI * 2) / RADAR_TYPES.length;
+    var at = function (angle, radius) {
+      return (C + Math.sin(angle) * radius).toFixed(1) + ' ' + (C - Math.cos(angle) * radius).toFixed(1);
+    };
+    var dot = cards.length > 200 ? 2.4 : cards.length > 60 ? 3.4 : 5;
+    var out = '<svg viewBox="0 0 300 300" role="img" aria-label="Radar of ' + cards.length + ' cards. The nearer a dot is to the centre, the closer that card is to its level and Super Attack targets.">' +
+      '<circle class="radar-screen" cx="150" cy="150" r="' + R + '"/>';
+    RADAR_TYPES.forEach(function (type, i) {
+      out += '<path class="radar-sector type-' + type.toLowerCase() + (activeType === type ? ' is-on' : '') + '" data-radar-type="' + type + '" d="M' + C + ' ' + C + 'L' + at(i * step, R) + 'A' + R + ' ' + R + ' 0 0 1 ' + at((i + 1) * step, R) + 'Z"><title>' + type + '</title></path>';
+    });
+    out += '<g class="radar-grid"><circle cx="150" cy="150" r="34"/><circle cx="150" cy="150" r="68"/><circle cx="150" cy="150" r="102"/><circle cx="150" cy="150" r="136"/>';
+    RADAR_TYPES.forEach(function (_, i) { out += '<path d="M' + C + ' ' + C + 'L' + at(i * step, R) + '"/>'; });
+    out += '</g><path class="radar-sweep" d="M150 150L' + at(0, R) + 'A' + R + ' ' + R + ' 0 0 0 ' + at(-0.5, R) + 'Z"/><path class="radar-you" d="M150 142l7 13h-14z"/>';
+    RADAR_TYPES.forEach(function (type, i) {
+      var group = cards.filter(function (c) { return String(c.type).toUpperCase() === type; });
+      group.forEach(function (c, n) {
+        var pct = progress(c);
+        // Golden-ratio spread keeps neighbours apart without randomness, so dots hold still between renders.
+        var angle = i * step + step * (0.1 + 0.8 * ((n * 0.618034 + 0.31) % 1));
+        var xy = at(angle, 24 + (R - 34) * (1 - pct / 100)).split(' ');
+        out += '<circle class="radar-blip' + (needsWork(c) ? '' : ' is-ready') + (activeType && activeType !== type ? ' is-dim' : '') + '" data-card-id="' + esc(c.id) + '" cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + dot + '"><title>' + esc(c.name) + ', ' + pct + '% trained</title></circle>';
+      });
+    });
+    return out + '</svg>';
+  }
+
   function renderStats() {
     var total = state.box.length;
     var work = state.box.filter(needsWork).length;
-    var ready = Math.max(0, total - work);
-    var teamCount = state.team.filter(Boolean).length;
-    var el;
-    if ((el = $('#stat-cards'))) el.textContent = total;
-    if ((el = $('#nav-box-count'))) el.textContent = total;
-    if ((el = $('#stat-ready'))) el.textContent = ready;
-    if ((el = $('#stat-work'))) el.textContent = work;
-    if ((el = $('#stat-team'))) el.textContent = teamCount;
+    var set = function (sel, text) { var el = $(sel); if (el) el.textContent = text; };
+    set('#nav-box-count', total);
+    set('#stat-cards', total);
+    set('#stat-cards-label', total === 1 ? 'card in your box' : 'cards in your box');
+    set('#stat-ready', total - work);
+    set('#stat-work', work);
+    var activeType = (state.filters || {}).type || '';
+    RADAR_TYPES.forEach(function (type) {
+      set('#type-count-' + type.toLowerCase(), state.box.filter(function (c) { return String(c.type).toUpperCase() === type; }).length);
+    });
+    var radar = $('#box-radar');
+    if (radar) radar.innerHTML = radarSvg(state.box, activeType);
   }
+
+  var VIEW_TITLES = {
+    box: 'Box', team: 'Team', training: 'Training', events: 'Events', banners: 'Summons', news: 'News'
+  };
 
   function setView(view) {
     var validViews = ['box', 'team', 'training', 'events', 'banners', 'news'];
     var next = validViews.indexOf(view) !== -1 ? view : 'box';
+    if (next !== activeView && typeof window !== 'undefined' && window.scrollTo) window.scrollTo(0, 0);
     activeView = next;
     state.view = next;
     $$('.nav-item[data-view]').forEach(function (btn) {
       btn.classList.toggle('active', btn.dataset.view === next);
+      if (btn.setAttribute) btn.setAttribute('aria-current', btn.dataset.view === next ? 'page' : 'false');
     });
     $$('.view').forEach(function (panel) {
       panel.classList.toggle('active', panel.id === 'view-' + next);
     });
     var crumb = $('#crumb-current');
-    if (crumb) {
-      var crumbMap = {
-        box: 'CHARACTER BOX',
-        team: 'TEAM BUILDER',
-        training: 'TRAINING LAB',
-        events: 'EVENTS & CHEAT SHEETS',
-        banners: 'BANNERS & SUMMONS',
-        news: 'NEWS & SCHEDULE'
-      };
-      crumb.textContent = crumbMap[next] || 'CHARACTER BOX';
+    if (crumb) crumb.textContent = VIEW_TITLES[next];
+    if (typeof document !== 'undefined') {
+      document.title = VIEW_TITLES[next] + ' · Senzu Ledger';
+      document.documentElement.dataset.view = next;
     }
+    if (typeof location !== 'undefined' && location.hash !== '#' + next) location.hash = next;
     if (next === 'team') renderTeam();
     else if (next === 'training') renderTraining();
     else if (next === 'events' && typeof renderEventsView === 'function') renderEventsView();
@@ -247,14 +289,16 @@
     if (countEl) countEl.textContent = filtered.length + ' card' + (filtered.length === 1 ? '' : 's');
     if (subEl) {
       subEl.textContent = state.box.length !== filtered.length
-        ? '· filtered from ' + state.box.length + ' in box'
-        : '· click any card to inspect kit & awakening';
+        ? 'of ' + state.box.length
+        : '';
     }
 
     var layout = (state.layout === 'list' || state.layout === 'compact') ? state.layout : 'grid';
     grid.classList.toggle('list-layout', layout === 'list');
     grid.classList.toggle('compact-layout', layout === 'compact');
 
+    var view = $('#view-box');
+    if (view) view.classList.toggle('is-empty', !state.box.length);
     if (!state.box.length) {
       grid.innerHTML = '';
       empty.classList.add('show');
@@ -263,7 +307,7 @@
 
     empty.classList.remove('show');
     if (!filtered.length) {
-      grid.innerHTML = '<div class="synergy-empty" style="grid-column:1/-1">No cards in your box match the current search or filters.</div>';
+      grid.innerHTML = '<div class="synergy-empty"><b>No cards match.</b><p>Try another name, or reset the filters.</p></div>';
       return;
     }
 
@@ -273,44 +317,30 @@
       var ready = !needsWork(c);
       var rUp = String(c.rarity || 'UR').toUpperCase();
       var tUp = String(c.type || 'UNIT').toUpperCase();
-      var cLow = String(c.unitClass || 'Super').toLowerCase();
       var ezaBadge = c.hasEza ? '<span class="card-eza">' + esc(c.ezaStage === 'SEZA' ? 'SEZA' : 'EZA') + '</span>' : '';
       var altBadge = (c.altArt && c.altArt.id)
-        ? '<span class="card-alt-badge' + (c.useAltArt ? ' is-on' : '') + '" title="' + (c.useAltArt ? 'Alternate Art active' : 'Alternate Art available') + '">ALT</span>'
+        ? '<span class="card-alt-badge' + (c.useAltArt ? ' is-on' : '') + '" title="' + (c.useAltArt ? 'Alternate art on' : 'Has alternate art') + '">Alt</span>'
         : '';
       var img = artImgTag(c);
-      var statusIcons = (layout === 'grid' && typeof getCardStatusIcons === 'function') ? getCardStatusIcons(c).slice(0, 4) : [];
-      var statusStrip = statusIcons.length
-        ? '<span class="card-art-status-bar">' + statusIcons.map(function (st) {
-            return '<img src="' + esc(st.icon) + '" alt="' + esc(st.label) + '" title="' + esc(st.label) + '" loading="lazy">';
-          }).join('') + '</span>'
-        : '';
-      var potPct = Number(c.potential || 0);
-      var listMeta = layout === 'list'
-        ? '<span><b>' + esc(rUp) + ' ' + esc(tUp) + '</b></span>' +
-          (c.hasEza ? '<span><b>' + esc(c.ezaStage === 'SEZA' ? 'SEZA' : 'EZA') + '</b></span>' : '') +
-          ((c.altArt && c.altArt.id) ? '<span class="list-alt-tag' + (c.useAltArt ? ' is-on' : '') + '">ALT</span>' : '') +
-          '<span>LV <b>' + esc(c.level) + '/' + maxLevel(c) + '</b></span>' +
-          '<span>SA <b>' + esc(c.sa) + '/' + target + '</b></span>' +
-          '<span>HiPo <b>' + potPct + '%</b></span>'
-        : '<span>LV <b>' + esc(c.level) + '/' + maxLevel(c) + '</b></span><span>SA <b>' + esc(c.sa) + '/' + target + '</b></span>' + (potPct ? '<span class="card-hipo">' + potPct + '%</span>' : '');
-      return '<button type="button" class="character-card" data-card-id="' + esc(c.id) + '" data-rarity="' + esc(rUp) + '" data-type="' + esc(tUp) + '" data-class="' + esc(cLow) + '" data-ready="' + (ready ? 'true' : 'false') + '">' +
+      var levels = '<span>Lv <b>' + esc(c.level) + '</b>/' + maxLevel(c) + '</span><span>SA <b>' + esc(c.sa) + '</b>/' + target + '</span>';
+      var hipo = '<span class="card-hipo">Potential <b>' + Number(c.potential || 0) + '%</b></span>';
+      return '<button type="button" class="character-card type-' + esc(tUp.toLowerCase()) + '" data-card-id="' + esc(c.id) + '" data-rarity="' + esc(rUp) + '" data-ready="' + (ready ? 'true' : 'false') + '">' +
         '<div class="card-art"' + palette(c) + '>' +
-          '<span class="card-type type-' + esc(tUp.toLowerCase()) + '">' + esc(c.type || 'UNIT') + '</span>' +
-          '<span class="card-rarity rarity-' + esc(rUp.toLowerCase()) + '">' + esc(c.rarity || 'UR') + '</span>' +
+          img +
+          '<span class="art-initial" aria-hidden="true">' + esc(cardMonogram(c.name)) + '</span>' +
+          '<span class="card-rarity rarity-' + esc(rUp.toLowerCase()) + '">' + esc(rUp) + '</span>' +
           ezaBadge +
           altBadge +
-          statusStrip +
-          img +
-          '<span class="art-initial" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" opacity="0.35"><circle cx="12" cy="8" r="4"/><path d="M6 20v-2a6 6 0 0 1 12 0v2"/></svg></span>' +
+          (ready ? '<span class="card-ready">Ready</span>' : '') +
         '</div>' +
         '<div class="card-body">' +
-          '<div class="card-title" title="' + esc(c.title || 'Character card') + '">' + esc(c.title || 'Character card') + '</div>' +
-          '<div class="card-name" title="' + esc(c.name) + '">' + esc(c.name) + '</div>' +
-          '<div class="card-meta tabular">' + listMeta + '</div>' +
-          '<div class="progress-mini' + (pct >= 100 ? ' is-max' : '') + '"><i style="width:' + pct + '%"></i></div>' +
+          '<div class="card-type-line"><b>' + esc(tUp) + '</b> ' + esc(c.unitClass || '') + '</div>' +
+          '<div class="card-name">' + esc(c.name) + '</div>' +
+          '<div class="card-title">' + esc(c.title || '') + '</div>' +
+          '<div class="card-meta tabular">' + levels + (layout === 'list' ? hipo : '') + '</div>' +
+          '<div class="progress-mini' + (ready ? ' is-max' : '') + '"><i style="width:' + pct + '%"></i></div>' +
         '</div>' +
       '</button>';
-    }).join('') + '<button type="button" class="card-card-add" id="grid-add"><div><b>+</b><span>Summon / Add unit</span></div></button>';
+    }).join('') + '<button type="button" class="card-card-add" id="grid-add">' + icon('plus') + '<span>Add a card</span></button>';
   }
 
