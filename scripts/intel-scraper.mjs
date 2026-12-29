@@ -108,7 +108,7 @@ function classifyEventCategory(title, slug = '') {
   if (/extreme z|eza|seza|super extreme z/.test(s)) return 'eza';
   if (/red zone|magnificent battle|battle road|sbr|esbr|fighting legend|god of destruction|mortal will|divine wrath|clash|battlefield|burst mode|blue zone|formidable foes|million arena/.test(s)) return 'challenge';
   if (/hidden potential|ginyu force|team bardock|pan'?s secret|hercule|roshi|orb|growth|zeni|dokkan event|fierce battle|strike/.test(s)) return 'growth';
-  return 'story';
+  return 'other';
 }
 
 function classifyBannerType(title) {

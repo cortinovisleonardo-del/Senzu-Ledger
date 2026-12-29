@@ -1517,6 +1517,8 @@ function computeTeamSynergyBreakdown(slotsMap) {
         out += '<circle class="radar-blip' + (needsWork(c) ? '' : ' is-ready') + (activeType && activeType !== type ? ' is-dim' : '') + '" data-card-id="' + esc(c.id) + '" cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + dot + '"><title>' + esc(c.name) + ', ' + pct + '% trained</title></circle>';
       });
     });
+    // An empty radar shows what one is for.
+    if (!cards.length) [[78, 92], [206, 70], [236, 168], [176, 226], [84, 210], [122, 48], [54, 150]].forEach(function (p, i) { out += ballSvg(i + 1, p[0], p[1], 13); });
     return out + '</svg>';
   }
 
@@ -1535,11 +1537,25 @@ function computeTeamSynergyBreakdown(slotsMap) {
     });
     var radar = $('#box-radar');
     if (radar) radar.innerHTML = radarSvg(state.box, activeType);
+    var showcase = $('#box-showcase');
+    if (showcase) {
+      var rank = function (c) { return ['SR', 'SSR', 'UR', 'LR'].indexOf(String(c.rarity).toUpperCase()) * 1000 + progress(c); };
+      showcase.innerHTML = state.box.slice().sort(function (a, b) { return rank(b) - rank(a); }).slice(0, 3).map(function (c) { return art(c); }).join('');
+    }
   }
 
   var VIEW_TITLES = {
     box: 'Box', team: 'Team', training: 'Training', events: 'Events', banners: 'Summons', news: 'News'
   };
+
+  // One Dragon Ball per page, one to six stars.
+  var STARS = [[], [[0, 0]], [[-7, 0], [7, 0]], [[0, -7], [-7, 5], [7, 5]], [[-6, -6], [6, -6], [-6, 6], [6, 6]], [[0, 0], [-8, -7], [8, -7], [-8, 7], [8, 7]], [[-7, -8], [7, -8], [-9, 1], [9, 1], [-5, 10], [5, 10]], [[0, 0], [-7, -9], [7, -9], [-11, 1], [11, 1], [-6, 10], [6, 10]]];
+  function ballSvg(stars, x, y, r) {
+    var k = r / 24;
+    return '<g class="dragon-ball" transform="translate(' + x + ' ' + y + ') scale(' + k + ')"><circle class="ball-body" r="24"/><path class="ball-shade" d="M-21 11A24 24 0 0 0 23 -6 26 26 0 0 1 -21 11Z"/>' +
+      STARS[stars].map(function (p) { return '<path class="ball-star" transform="translate(' + p[0] + ' ' + p[1] + ')" d="M0-5 1.2-1.6 4.8-1.6 1.9.6 3 4 0 1.9-3 4-1.9.6-4.8-1.6-1.2-1.6Z"/>'; }).join('') +
+      '<ellipse class="ball-shine" cx="-9" cy="-13" rx="7" ry="4" transform="rotate(-32 -9 -13)"/></g>';
+  }
 
   function setView(view) {
     var validViews = ['box', 'team', 'training', 'events', 'banners', 'news'];
@@ -1556,6 +1572,8 @@ function computeTeamSynergyBreakdown(slotsMap) {
     });
     var crumb = $('#crumb-current');
     if (crumb) crumb.textContent = VIEW_TITLES[next];
+    var ball = $('#page-ball');
+    if (ball) ball.innerHTML = '<svg viewBox="-25 -25 50 50">' + ballSvg(validViews.indexOf(next) + 1, 0, 0, 24) + '</svg>';
     if (typeof document !== 'undefined') {
       document.title = VIEW_TITLES[next] + ' · Senzu Ledger';
       document.documentElement.dataset.view = next;
@@ -1563,6 +1581,7 @@ function computeTeamSynergyBreakdown(slotsMap) {
     if (typeof location !== 'undefined' && location.hash !== '#' + next) location.hash = next;
     if (next === 'team') renderTeam();
     else if (next === 'training') renderTraining();
+    else if (next === 'box' && typeof renderEndingSoon === 'function') renderEndingSoon();
     else if (next === 'events' && typeof renderEventsView === 'function') renderEventsView();
     else if (next === 'banners' && typeof renderBannersView === 'function') renderBannersView();
     else if (next === 'news' && typeof renderNewsView === 'function') renderNewsView();
@@ -6354,6 +6373,7 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
     }
 
     if (feedResult) {
+      await labelEventKinds(feedResult.events || []).catch(() => {}); // a missing label is not worth failing the update
       feedResult.source = activeSourceName;
       feedResult.activeRegion = region;
       feedResult.lastUpdated = new Date().toISOString();
@@ -6466,7 +6486,34 @@ function clientClassifyEventCat(title, slug) {
   if (/extreme z|eza|seza|super extreme z/.test(s)) return 'eza';
   if (/red zone|magnificent battle|battle road|sbr|esbr|fighting legend|god of destruction|mortal will|divine wrath|clash|battlefield|burst mode|blue zone|formidable foes|million arena/.test(s)) return 'challenge';
   if (/hidden potential|ginyu force|team bardock|pan'?s secret|hercule|roshi|orb|growth|zeni|dokkan event|fierce battle|strike/.test(s)) return 'growth';
-  return 'story';
+  return 'other';
+}
+
+// Most titles do not say what kind of event they are, so ask the wiki which category pages each one is filed under.
+async function labelEventKinds(events) {
+  // 'story' is what older versions saved for every event they could not name, so real story events are 'tale'.
+  const kinds = [['eza', /extreme z/i], ['challenge', /challenge|red zone|magnificent|battle road/i], ['dokkan', /^dokkan event/i],
+    ['strike', /strike event/i], ['growth', /weekly event|growth|training event/i], ['tale', /story event/i]];
+  const unknown = events.filter((e) => e.wikiPage && (!e.category || e.category === 'other' || e.category === 'story'));
+  const name = (t) => String(t).replace(/_/g, ' ');
+  for (let i = 0; i < unknown.length; i += 50) {
+    const batch = unknown.slice(i, i + 50);
+    const url = 'https://dbz-dokkanbattle.fandom.com/api.php?action=query&prop=categories&cllimit=max&redirects=1&format=json&origin=*&titles=' +
+      batch.map((e) => encodeURIComponent(name(e.wikiPage))).join('%7C');
+    const res = await createTimeoutFetch(url, {}, 8000);
+    if (!res.ok) return;
+    const query = (await res.json()).query || {};
+    const moved = {};
+    (query.normalized || []).concat(query.redirects || []).forEach((m) => { moved[m.from] = m.to; });
+    const byTitle = {};
+    Object.values(query.pages || {}).forEach((p) => { byTitle[p.title] = (p.categories || []).map((c) => c.title.replace(/^Category:/, '')); });
+    batch.forEach((e) => {
+      let title = name(e.wikiPage);
+      for (let hop = 0; moved[title] && hop < 3; hop++) title = moved[title];
+      const hit = kinds.find(([, re]) => (byTitle[title] || []).some((c) => re.test(c)));
+      if (hit) e.category = hit[0];
+    });
+  }
 }
 
 function clientClassifyBannerType(title) {
@@ -7279,6 +7326,7 @@ function updateIntelBadges() {
 }
 
 function renderIntelViews() {
+  renderEndingSoon();
   updateIntelBadges();
   renderIntelStatus();
   if (state.view === 'events') renderEventsView();
@@ -7344,7 +7392,47 @@ function isEventActiveNow(ev) {
 let currentEventCategory = 'all';
 let currentEventSearch = '';
 
-const EVENT_KINDS = { challenge: 'Challenge', eza: 'Extreme Z-Battle', growth: 'Growth and story' };
+const EVENT_KINDS = { challenge: 'Challenge', eza: 'Extreme Z-Battle', dokkan: 'Dokkan Event', strike: 'Strike', growth: 'Training', tale: 'Story' };
+
+const endMs = (x) => (x.endAt ? new Date(x.endAt).getTime() : Infinity);
+const startsLater = (x) => Boolean(x.startAt) && new Date(x.startAt).getTime() > Date.now();
+
+// The art comes in several shapes, so the whole picture is shown over a blurred copy of itself instead of being cropped.
+function eventArt(url, iconName) {
+  if (!url) return `<span class="event-art">${icon(iconName)}</span>`;
+  const big = url.replace(/\/scale-to-width-down\/\d+/, '/scale-to-width-down/640');
+  const img = (cls) => `<img class="${cls}" src="${escapeHtml(big)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`;
+  return `<span class="event-art">${icon(iconName)}${img('event-art-back')}${img('event-art-front')}</span>`;
+}
+
+function endsSoonClass(x) {
+  return !startsLater(x) && endMs(x) - Date.now() < 86400000 ? ' is-soon' : '';
+}
+
+// Box page: what runs out first, from the last update. Nothing is fetched for this.
+function renderEndingSoon() {
+  const strip = document.getElementById('ending-soon');
+  if (!strip) return;
+  const open = (x) => x.imageUrl && !startsLater(x) && endMs(x) > Date.now() && endMs(x) - Date.now() < 14 * 86400000;
+  const soonest = (list, kind) => (list || []).filter(open).sort((a, b) => endMs(a) - endMs(b)).slice(0, 4).map((x) => ({ x, kind }));
+  const events = soonest(state.intelData?.events, 'events');
+  const banners = soonest(state.intelData?.banners, 'banners');
+  const items = events.slice(0, Math.max(2, 4 - banners.length)).concat(banners).slice(0, 4);
+  strip.hidden = !items.length;
+  const grid = strip.querySelector('.ending-grid');
+  grid.innerHTML = '';
+  items.forEach(({ x, kind }) => {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'event-tile' + endsSoonClass(x);
+    tile.innerHTML = `${eventArt(x.imageUrl, kind)}<span class="event-tile-body"><b>${escapeHtml(x.title)}</b><span class="event-time tabular">${escapeHtml(formatIntelCountdown(x.endAt, ''))}</span></span>`;
+    tile.addEventListener('click', () => {
+      setView(kind);
+      if (kind === 'events') selectEvent(x); else openBannerSimulatorModal(x);
+    });
+    grid.appendChild(tile);
+  });
+}
 
 function eventTimeText(ev) {
   if (ev.startAt && new Date(ev.startAt).getTime() > Date.now()) {
@@ -7360,18 +7448,23 @@ function renderEventsView() {
   const filtered = allEvents.filter((ev) => {
     if (currentEventCategory !== 'all' && ev.category !== currentEventCategory) return false;
     return !query || `${ev.title || ''} ${ev.summary || ev.description || ''}`.toLowerCase().includes(query);
-  }).sort((a, b) => Number(isEventActiveNow(b)) - Number(isEventActiveNow(a)));
+  }).sort((a, b) => Number(isEventActiveNow(b)) - Number(isEventActiveNow(a)) || (endMs(a) === endMs(b) ? 0 : endMs(a) - endMs(b)));
 
   document.querySelectorAll('[data-event-count]').forEach((el) => {
     const cat = el.getAttribute('data-event-count');
-    el.textContent = String(allEvents.filter((e) => cat === 'all' || e.category === cat).length);
+    const count = allEvents.filter((e) => cat === 'all' || e.category === cat).length;
+    el.textContent = String(count);
+    el.parentElement.hidden = !count && cat !== 'all' && cat !== currentEventCategory;
   });
 
   const grid = document.getElementById('events-cards-grid');
   const emptyState = document.getElementById('events-empty-state');
   if (!grid) return;
   const view = document.getElementById('view-events');
-  if (view) view.classList.toggle('is-empty', !allEvents.length);
+  if (view) {
+    view.classList.toggle('is-empty', !allEvents.length);
+    view.classList.toggle('has-selection', Boolean(state.selectedEvent));
+  }
   if (emptyState) emptyState.hidden = allEvents.length > 0;
   grid.innerHTML = '';
   if (allEvents.length && !filtered.length) {
@@ -7382,20 +7475,17 @@ function renderEventsView() {
     const active = isEventActiveNow(ev);
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = 'event-card-item' + (active ? '' : ' is-concluded') + (state.selectedEvent?.id === ev.id ? ' selected' : '');
+    card.className = 'event-card-item event-tile' + endsSoonClass(ev) + (active ? '' : ' is-concluded') + (state.selectedEvent?.id === ev.id ? ' selected' : '');
     card.setAttribute('data-event-id', ev.id);
     card.setAttribute('aria-pressed', state.selectedEvent?.id === ev.id ? 'true' : 'false');
     const match = calculateEventBoxReadiness(ev);
     card.innerHTML = `
-      <span class="event-thumb-wrap">
-        ${ev.imageUrl ? `<img src="${escapeHtml(ev.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
-        ${icon('events')}
-      </span>
-      <span class="event-info-col">
-        <b class="event-title-h3">${escapeHtml(ev.title)}</b>
+      ${eventArt(ev.imageUrl, 'events')}
+      <span class="event-tile-body">
         <span class="event-meta-line">${escapeHtml(EVENT_KINDS[ev.category] || 'Event')}${match.known ? ` · ${match.count} of your cards fit` : ''}</span>
+        <b>${escapeHtml(ev.title)}</b>
+        <span class="event-time tabular">${escapeHtml(eventTimeText(ev))}</span>
       </span>
-      <span class="event-time tabular">${escapeHtml(eventTimeText(ev))}</span>
     `;
     card.addEventListener('click', () => selectEvent(ev));
     grid.appendChild(card);
@@ -7464,7 +7554,9 @@ function renderEventDetailInspector(ev) {
   }
 
   contentPanel.innerHTML = `
+    ${eventArt(ev.imageUrl, 'events')}
     <div class="event-inspector-head">
+      <button type="button" class="icon-btn" id="event-close" aria-label="Close details">${icon('x')}</button>
       <h3>${escapeHtml(ev.title)}</h3>
       <p>${escapeHtml(EVENT_KINDS[ev.category] || 'Event')} · ${escapeHtml(eventTimeText(ev))}</p>
     </div>
@@ -7481,6 +7573,12 @@ function renderEventDetailInspector(ev) {
     btn.addEventListener('click', () => openDetails(btn.getAttribute('data-fit-card')));
   });
   document.getElementById('build-for-event-action').addEventListener('click', () => setView('team'));
+  document.getElementById('event-close').addEventListener('click', () => {
+    state.selectedEvent = null;
+    renderEventsView();
+    const tile = document.querySelector(`[data-event-id="${CSS.escape(String(ev.id))}"]`);
+    if (tile) tile.focus();
+  });
 }
 
 // --------------------------------------------------------------------------
@@ -7689,7 +7787,7 @@ function renderBannersView() {
     const fallbackArt = b.fallbackImageUrl || '';
     card.innerHTML = `
       <span class="ddb-banner-art-wrap ${primaryArt ? '' : 'art-failed'}">
-        ${primaryArt ? `<img src="${escapeHtml(primaryArt)}" data-fallback-src="${escapeHtml(fallbackArt)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ''}
+        ${primaryArt ? `<img class="event-art-front" src="${escapeHtml(primaryArt)}" data-fallback-src="${escapeHtml(fallbackArt)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ''}
         <span class="ddb-banner-art-fallback">${bannerPortraits(b)}</span>
       </span>
       <span class="ddb-banner-body">
@@ -7714,6 +7812,7 @@ function renderBannersView() {
         }
         if (artWrap) artWrap.classList.add('art-failed');
       });
+      imgEl.addEventListener('load', () => { artWrap.style.setProperty('--back', `url(${JSON.stringify(imgEl.src)})`); });
     }
 
     card.addEventListener('click', () => openBannerSimulatorModal(b));

@@ -1648,3 +1648,33 @@ test('Update keeps the old data and reports an error when no source has anything
   assert.deepEqual(s.toasts, ['error']);
   assert.deepEqual(s.store, {});
 });
+
+test('Events: kinds come from the wiki categories, through title normalisation and redirects', async () => {
+  const src = fs.readFileSync(bundlePath, 'utf8');
+  const start = src.indexOf('async function labelEventKinds(');
+  const code = src.slice(start, src.indexOf('\n}\n', start) + 2);
+  let asked = '';
+  const reply = { query: {
+    normalized: [{ from: 'old name', to: 'Old name' }],
+    redirects: [{ from: 'Old name', to: 'New Name' }],
+    pages: {
+      1: { title: 'New Name', categories: [{ title: 'Category:Events' }, { title: 'Category:Story Events' }] },
+      2: { title: 'Fearsome Foe', categories: [{ title: 'Category:Challenge Events' }] },
+      3: { title: 'Plain Page' },
+    },
+  } };
+  const label = new Function('createTimeoutFetch', `${code}\nreturn labelEventKinds;`)(async (url: string) => {
+    asked = url;
+    return { ok: true, json: async () => reply };
+  });
+  const events = [
+    { wikiPage: 'old_name', category: 'other' },
+    { wikiPage: 'Fearsome_Foe', category: 'story' },
+    { wikiPage: 'Plain_Page', category: 'other' },
+    { wikiPage: 'Known', category: 'eza' },
+    { wikiPage: '', category: 'other' },
+  ];
+  await label(events);
+  assert.deepEqual(events.map((e) => e.category), ['tale', 'challenge', 'other', 'eza', 'other']);
+  assert.ok(!asked.includes('Known'));
+});

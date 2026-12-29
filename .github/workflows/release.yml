@@ -66,6 +66,9 @@ jobs:
           Check (@((New-Object -ComObject Shell.Application).Namespace(10).Items() | Where-Object { $_.Name -like '*SenzuCommandDeck*' }).Count -eq 1) 'the old copy is in the Recycle Bin'
           Check ((Get-Content "$documents\Senzu Ledger Backups\box-*.json" -Raw | ConvertFrom-Json).box.Count -eq 2) 'the backup holds the box'
 
+          $app = Get-Process Senzu-Ledger
+          Check ($app.MainWindowHandle -eq 0 -and -not (Get-CimInstance Win32_Process -Filter "Name='conhost.exe' AND ParentProcessId=$($app.Id)")) 'the app has no window of its own'
+
           Set-Content fake-version.txt v9.1
           cmd /c "$env:LOCALAPPDATA\Microsoft\WindowsApps\senzu.cmd"
           WaitFor 'opening the app installs the new version' { (Get-Content "$dir\version.txt") -eq 'v9.1' }

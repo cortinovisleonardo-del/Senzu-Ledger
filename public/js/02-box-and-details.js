@@ -161,6 +161,8 @@
         out += '<circle class="radar-blip' + (needsWork(c) ? '' : ' is-ready') + (activeType && activeType !== type ? ' is-dim' : '') + '" data-card-id="' + esc(c.id) + '" cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + dot + '"><title>' + esc(c.name) + ', ' + pct + '% trained</title></circle>';
       });
     });
+    // An empty radar shows what one is for.
+    if (!cards.length) [[78, 92], [206, 70], [236, 168], [176, 226], [84, 210], [122, 48], [54, 150]].forEach(function (p, i) { out += ballSvg(i + 1, p[0], p[1], 13); });
     return out + '</svg>';
   }
 
@@ -179,11 +181,25 @@
     });
     var radar = $('#box-radar');
     if (radar) radar.innerHTML = radarSvg(state.box, activeType);
+    var showcase = $('#box-showcase');
+    if (showcase) {
+      var rank = function (c) { return ['SR', 'SSR', 'UR', 'LR'].indexOf(String(c.rarity).toUpperCase()) * 1000 + progress(c); };
+      showcase.innerHTML = state.box.slice().sort(function (a, b) { return rank(b) - rank(a); }).slice(0, 3).map(function (c) { return art(c); }).join('');
+    }
   }
 
   var VIEW_TITLES = {
     box: 'Box', team: 'Team', training: 'Training', events: 'Events', banners: 'Summons', news: 'News'
   };
+
+  // One Dragon Ball per page, one to six stars.
+  var STARS = [[], [[0, 0]], [[-7, 0], [7, 0]], [[0, -7], [-7, 5], [7, 5]], [[-6, -6], [6, -6], [-6, 6], [6, 6]], [[0, 0], [-8, -7], [8, -7], [-8, 7], [8, 7]], [[-7, -8], [7, -8], [-9, 1], [9, 1], [-5, 10], [5, 10]], [[0, 0], [-7, -9], [7, -9], [-11, 1], [11, 1], [-6, 10], [6, 10]]];
+  function ballSvg(stars, x, y, r) {
+    var k = r / 24;
+    return '<g class="dragon-ball" transform="translate(' + x + ' ' + y + ') scale(' + k + ')"><circle class="ball-body" r="24"/><path class="ball-shade" d="M-21 11A24 24 0 0 0 23 -6 26 26 0 0 1 -21 11Z"/>' +
+      STARS[stars].map(function (p) { return '<path class="ball-star" transform="translate(' + p[0] + ' ' + p[1] + ')" d="M0-5 1.2-1.6 4.8-1.6 1.9.6 3 4 0 1.9-3 4-1.9.6-4.8-1.6-1.2-1.6Z"/>'; }).join('') +
+      '<ellipse class="ball-shine" cx="-9" cy="-13" rx="7" ry="4" transform="rotate(-32 -9 -13)"/></g>';
+  }
 
   function setView(view) {
     var validViews = ['box', 'team', 'training', 'events', 'banners', 'news'];
@@ -200,6 +216,8 @@
     });
     var crumb = $('#crumb-current');
     if (crumb) crumb.textContent = VIEW_TITLES[next];
+    var ball = $('#page-ball');
+    if (ball) ball.innerHTML = '<svg viewBox="-25 -25 50 50">' + ballSvg(validViews.indexOf(next) + 1, 0, 0, 24) + '</svg>';
     if (typeof document !== 'undefined') {
       document.title = VIEW_TITLES[next] + ' · Senzu Ledger';
       document.documentElement.dataset.view = next;
@@ -207,6 +225,7 @@
     if (typeof location !== 'undefined' && location.hash !== '#' + next) location.hash = next;
     if (next === 'team') renderTeam();
     else if (next === 'training') renderTraining();
+    else if (next === 'box' && typeof renderEndingSoon === 'function') renderEndingSoon();
     else if (next === 'events' && typeof renderEventsView === 'function') renderEventsView();
     else if (next === 'banners' && typeof renderBannersView === 'function') renderBannersView();
     else if (next === 'news' && typeof renderNewsView === 'function') renderNewsView();

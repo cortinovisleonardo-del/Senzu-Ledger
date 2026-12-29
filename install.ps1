@@ -60,7 +60,7 @@
   New-Item -ItemType Directory -Force -Path $bin | Out-Null
   Set-Content -LiteralPath (Join-Path $bin 'senzu.cmd') -Encoding Ascii -Value '@start "" "%LOCALAPPDATA%\Programs\Senzu Ledger\Senzu-Ledger.exe" %*'
 
-  Write-Host "Installed $version. Type senzu in any terminal, or use the shortcut. It updates itself every time it opens."
+  Write-Host "Installed $version. Type senzu in any terminal, or use the shortcut. You can close this window.`nThe app updates itself every time it opens. To quit it, right-click its icon by the clock."
 
   if (-not $oldCopies) {
     Start-Process $exe

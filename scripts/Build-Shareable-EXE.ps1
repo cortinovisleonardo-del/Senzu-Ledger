@@ -123,7 +123,7 @@ $exeDir = Split-Path -Parent $OutputExePath
 if (!(Test-Path $exeDir)) { New-Item -ItemType Directory -Path $exeDir -Force | Out-Null }
 
 Write-Host "Compiling standalone EXE ($OutputExePath)..."
-& $csc /nologo /optimize+ /target:exe "/out:$OutputExePath" "/resource:$PortableHtmlPath,SenzuLedgerPortable.html" $launcherCs
+& $csc /nologo /optimize+ /target:winexe "/win32icon:$(Join-Path $RootDir 'scripts\senzu.ico')" "/out:$OutputExePath" "/resource:$PortableHtmlPath,SenzuLedgerPortable.html" $launcherCs
 if ($LASTEXITCODE -ne 0 -or !(Test-Path $OutputExePath)) {
   throw "Failed to compile $OutputExePath"
 }

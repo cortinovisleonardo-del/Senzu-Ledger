@@ -8,6 +8,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Drawing;
+using System.Windows.Forms;
 
 namespace SenzuLauncher
 {
@@ -262,6 +264,8 @@ document.forms[0].submit();
             return req;
         }
 
+        private static string updateNote = "";
+
         // Only a copy placed by install.ps1 has version.txt, so a lone EXE never replaces itself.
         // Returns true when a newer copy was started and this one should exit.
         private static bool UpdateAndRestart(string[] args)
@@ -272,7 +276,6 @@ document.forms[0].submit();
             try
             {
                 try { File.Delete(old); } catch { } // still running for a moment after an update
-                Console.WriteLine("Checking for updates...");
                 string latest;
                 HttpWebRequest check = ReleaseRequest("/latest", 6000);
                 check.AllowAutoRedirect = false;
@@ -280,7 +283,6 @@ document.forms[0].submit();
                     latest = Regex.Match(resp.Headers["Location"] ?? "", @"/tag/(v[\d.]+)$").Groups[1].Value;
                 if (latest == "" || latest == File.ReadAllText(versionFile).Trim()) return false;
 
-                Console.WriteLine("Updating to " + latest + "...");
                 using (WebResponse resp = ReleaseRequest("/download/" + latest + "/Senzu-Ledger.exe", 60000).GetResponse())
                 {
                     using (Stream from = resp.GetResponseStream())
@@ -302,9 +304,9 @@ document.forms[0].submit();
                 Process.Start(new ProcessStartInfo(exe, string.Join(" ", args) + " --updated") { UseShellExecute = true });
                 return true;
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine("Could not update, so the installed version opens: " + ex.Message);
+                updateNote = " (could not check for updates)";
                 return false;
             }
         }
@@ -382,6 +384,11 @@ document.forms[0].submit();
             }
         }
 
+        private static void OpenInBrowser(string address)
+        {
+            try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); } catch { }
+        }
+
         private static bool IsSenzuLedger(int port)
         {
             try { return HttpGet("http://127.0.0.1:" + port + "/", "text/html").Contains("senzu-portable-app"); }
@@ -415,7 +422,7 @@ document.forms[0].submit();
                     // The box is saved per address, so a second copy on another port would look empty. Reuse the first one.
                     if (IsSenzuLedger(port))
                     {
-                        try { Process.Start(new ProcessStartInfo("http://127.0.0.1:" + port + "/") { UseShellExecute = true }); } catch { }
+                        OpenInBrowser("http://127.0.0.1:" + port + "/");
                         return;
                     }
                 }
@@ -423,30 +430,47 @@ document.forms[0].submit();
 
             if (listener == null)
             {
-                Console.Error.WriteLine("Could not bind a localhost port for Senzu Ledger.");
-                Console.ReadLine();
+                MessageBox.Show("Senzu Ledger could not start because Windows refused it a local address. Restart the computer and try again.", "Senzu Ledger");
                 return;
             }
 
             string url = "http://127.0.0.1:" + chosenPort + "/";
-            Console.WriteLine("Senzu Ledger is running at " + url);
-            Console.WriteLine("Keep this window open while using the app. Press Ctrl+C or close this window to exit.");
             string first = url;
             if (Array.IndexOf(args, "--move-box") >= 0)
             {
-                try { first = WriteMovePage(chosenPort); } catch (Exception ex) { Console.WriteLine("Could not look for an old box: " + ex.Message); }
+                try { first = WriteMovePage(chosenPort); } catch { }
             }
-            try { Process.Start(new ProcessStartInfo(first) { UseShellExecute = true }); } catch { }
-
-            while (listener.IsListening)
+            Thread server = new Thread(() =>
             {
-                try
+                while (listener.IsListening)
                 {
-                    HttpListenerContext ctx = listener.GetContext();
-                    ThreadPool.QueueUserWorkItem(_ => HandleContext(ctx));
+                    try
+                    {
+                        HttpListenerContext ctx = listener.GetContext();
+                        ThreadPool.QueueUserWorkItem(_ => HandleContext(ctx));
+                    }
+                    catch (HttpListenerException) { break; }
+                    catch { }
                 }
-                catch (HttpListenerException) { break; }
-                catch { }
+            });
+            server.IsBackground = true;
+            server.Start();
+            OpenInBrowser(first);
+
+            // No window: the app lives in the browser, and this icon by the clock is how to quit it.
+            string versionFile = Path.Combine(InstallDir, "version.txt");
+            string version = File.Exists(versionFile) ? " " + File.ReadAllText(versionFile).Trim() : "";
+            using (NotifyIcon tray = new NotifyIcon())
+            {
+                tray.Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location) ?? SystemIcons.Application;
+                tray.Text = "Senzu Ledger" + version + updateNote;
+                tray.ContextMenuStrip = new ContextMenuStrip();
+                tray.ContextMenuStrip.Items.Add("Open Senzu Ledger", null, (s, e) => OpenInBrowser(url));
+                tray.ContextMenuStrip.Items.Add("Quit", null, (s, e) => Application.Exit());
+                tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) OpenInBrowser(url); };
+                tray.Visible = true;
+                Application.Run();
+                tray.Visible = false;
             }
         }
     }

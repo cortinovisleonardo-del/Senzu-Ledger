@@ -9,6 +9,7 @@
   <meta property="og:title" content="Senzu Ledger">
   <meta property="og:description" content="Track your Dokkan Battle box, build teams and follow events.">
   <meta property="og:type" content="website">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 40 40%22%3E%3Ccircle cx=%2220%22 cy=%2220%22 r=%2219.5%22 fill=%22%23efe8d2%22/%3E%3Ccircle cx=%2220%22 cy=%2220%22 r=%2215.5%22 fill=%22%231f6b45%22/%3E%3Cpath d=%22M5 20h30M20 5v30M10 9v22M30 9v22M9 10h22M9 30h22%22 fill=%22none%22 stroke=%22%235fb486%22 stroke-width=%22.9%22/%3E%3Ccircle cx=%2226.5%22 cy=%2213.5%22 r=%223.6%22 fill=%22%23ffd23f%22/%3E%3Ccircle cx=%2213%22 cy=%2225.5%22 r=%223.6%22 fill=%22%23ffd23f%22/%3E%3Cpath d=%22M20 15l4.200 8h-8.400z%22 fill=%22%23e8402a%22/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/01-theme-and-shell.css">
   <link rel="stylesheet" href="css/02-box-and-cards.css">
   <link rel="stylesheet" href="css/03-team-modals-training.css">
@@ -88,7 +89,7 @@
 
     <main class="main">
       <header class="topbar">
-        <h1 id="crumb-current">Box</h1>
+        <div class="page-title"><span id="page-ball" aria-hidden="true"></span><h1 id="crumb-current">Box</h1></div>
         <div class="intel-controls">
           <p class="intel-status" data-intel-status role="status">Not updated yet</p>
           <div class="segmented" role="group" aria-label="Game version">
@@ -100,7 +101,6 @@
       </header>
 
       <section id="view-box" class="view active">
-        <div class="data-ribbon" id="data-ribbon"><span><b>Your box starts empty.</b> Add cards by name, or import a backup. Everything is saved in this browser only.</span><button type="button" class="icon-btn" id="ribbon-dismiss" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
         <div class="radar-panel">
           <div class="box-radar" id="box-radar"></div>
           <div class="radar-side">
@@ -120,7 +120,13 @@
               <button type="button" class="btn btn-quiet mobile-only" id="box-export">Back up</button>
             </div>
           </div>
+          <div class="box-showcase" id="box-showcase" aria-hidden="true"></div>
         </div>
+        <div class="data-ribbon" id="data-ribbon"><span><b>Your box starts empty.</b> Add cards by name, or import a backup. Everything is saved in this browser only.</span><button type="button" class="icon-btn" id="ribbon-dismiss" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+        <section class="ending-soon" id="ending-soon" aria-labelledby="ending-title" hidden>
+          <h2 id="ending-title">Ending soon</h2>
+          <div class="ending-grid"></div>
+        </section>
         <div class="toolbar" id="filter-panel">
           <label class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><input id="box-search" type="search" placeholder="Name or title" aria-label="Search your box"><kbd>/</kbd></label>
           <div class="chip-group" role="group" aria-label="Filter by rarity"><button type="button" class="filter-chip" data-filter-rarity="">All</button><button type="button" class="filter-chip" data-filter-rarity="LR">LR</button><button type="button" class="filter-chip" data-filter-rarity="UR">UR</button><button type="button" class="filter-chip" data-filter-rarity="SSR">SSR</button><button type="button" class="filter-chip" data-filter-rarity="SR">SR</button></div>
@@ -194,7 +200,7 @@
       <section id="view-events" class="view">
         <div class="toolbar" id="events-category-pills">
           <label class="search-wrap"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><input id="events-search" type="search" placeholder="Event or boss" aria-label="Search events"><kbd>/</kbd></label>
-          <div class="chip-group" role="group" aria-label="Kind of event"><button type="button" class="filter-chip active" data-event-cat="all" aria-pressed="true">All <span class="count tabular" data-event-count="all">0</span></button><button type="button" class="filter-chip" data-event-cat="challenge" aria-pressed="false">Challenge <span class="count tabular" data-event-count="challenge">0</span></button><button type="button" class="filter-chip" data-event-cat="eza" aria-pressed="false">Extreme Z-Battle <span class="count tabular" data-event-count="eza">0</span></button><button type="button" class="filter-chip" data-event-cat="growth" aria-pressed="false">Growth and story <span class="count tabular" data-event-count="growth">0</span></button></div>
+          <div class="chip-group" role="group" aria-label="Kind of event"><button type="button" class="filter-chip active" data-event-cat="all" aria-pressed="true">All <span class="count tabular" data-event-count="all">0</span></button><button type="button" class="filter-chip" data-event-cat="challenge" aria-pressed="false">Challenge <span class="count tabular" data-event-count="challenge">0</span></button><button type="button" class="filter-chip" data-event-cat="eza" aria-pressed="false">Extreme Z-Battle <span class="count tabular" data-event-count="eza">0</span></button><button type="button" class="filter-chip" data-event-cat="dokkan" aria-pressed="false">Dokkan Event <span class="count tabular" data-event-count="dokkan">0</span></button><button type="button" class="filter-chip" data-event-cat="strike" aria-pressed="false">Strike <span class="count tabular" data-event-count="strike">0</span></button><button type="button" class="filter-chip" data-event-cat="growth" aria-pressed="false">Training <span class="count tabular" data-event-count="growth">0</span></button><button type="button" class="filter-chip" data-event-cat="tale" aria-pressed="false">Story <span class="count tabular" data-event-count="tale">0</span></button></div>
         </div>
         <div class="empty-state" id="events-empty-state" hidden>
           <h2>No events loaded yet</h2>
