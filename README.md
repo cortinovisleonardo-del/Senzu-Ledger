@@ -1,114 +1,62 @@
-# Senzu Ledger — Command Deck
+# Senzu Ledger
 
-A local-first companion web app for **Dragon Ball Z: Dokkan Battle** to track your character box, inspect full unit kits and awakening artwork, plan teams on an interactive rotation board, manage training priorities, and check live Global/JP events, banners, and summon probabilities.
+Track your **Dragon Ball Z: Dokkan Battle** box, build teams, plan training, and check live events and summons for Global and Japan. Everything stays in your browser.
 
-> **Fan-made companion:** Not affiliated with or endorsed by Bandai Namco Entertainment. No game login, account access, or credentials are ever required.
+> Fan-made. Not affiliated with Bandai Namco. It never asks for a game login.
 
----
+## Install
 
-## Features
-
-### Character Box & Unit Dossier
-- Import your box from JSON/CSV backups, load the community card catalog, or add characters by name.
-- Filter by Type (`AGL`, `TEQ`, `INT`, `STR`, `PHY`), Rarity (`LR`, `UR`, `SSR`, `SR`), Class (`Super` / `Extreme`), and training status, with Grid, Compact, and List views.
-- Open any unit's dossier to inspect kits, EZA/SEZA stages, awakening art progression, leader skills, stats, Hidden Potential, link levels, and personal notes.
-- Screenshot OCR assist and visual card reference support for faster box imports.
-
-### Team Builder & Training Lab
-- Interactive **3×3 Rotation Board** supporting both **Standard** and **Ultimate Clash** modes with drag-and-drop slot swapping.
-- Real-time inspector tabs for **Overview**, **Rotations**, **Links**, and **Categories**, including leader coverage, pair synergy, support passives, and friend/sub-leader selection.
-- **Training Lab** priority queue to track awakening targets, Super Attack levels, and resource planning.
-
-### Live Intel Hub (Global & JP)
-Toggle between **GLOBAL** and **JP** releases from the top bar and click **Update Intel** (strict click-to-update — no background polling on startup).
-- **Events & Cheat Sheets** — Active and upcoming Challenge, Red Zone, Supreme Magnificent Battle, and EZA events with boss phases, immunities (dodge cancel, slot lock, AoE supers, stun/seal immunity), weaknesses, and box readiness (`X/6 In Box`).
-- **Banners & Summons** — DokkanDB-style banner grid organized by **Recommended**, **Dragon Stone**, **Ticket**, and **Friend Pts.**, with live countdown timers, coin rewards, search, an **Active Only** switch, and click-to-open **Summon Simulator & Odds Modal** (with binomial GSSR probability math and optional Web Audio chime).
-- **News & Schedule** — Official announcements, campaign countdowns, upcoming data downloads (DDL), and cross-source links to **DokkanInfo**, **DokkanDB**, **DOKKAN.FYI**, and **DBZ Dokkan Wiki**.
-
-### Customization & Local Vault
-- Multiple chunky Senzu cursor skins selectable right from the top bar.
-- Everything stays in your browser's `localStorage` (`senzu-ledger-v1` for your box/teams and `senzu-intel-cache-v1` for live intel snapshots). Export and back up anytime.
-
----
-
-## Local Installation
-
-### Prerequisites
-- **Node.js 20+** (required for native `fetch`, `AbortSignal.timeout`, and the test runner)
-- **npm** (included with Node.js)
-- **Git** (optional, to clone the repository)
-
-> No API keys or `.env` configuration are required to run Senzu Ledger locally.
-
-### 1. Clone into a new install directory
-
-Creates a new `Senzu-Ledger` folder in your home directory, clones the repository into it, and installs dependencies.
-
-**macOS / Linux:**
-
-```bash
-mkdir -p ~/Senzu-Ledger && git clone https://github.com/cortinovisleonardo-del/Senzu-Ledger.git ~/Senzu-Ledger
-cd ~/Senzu-Ledger
-npm install
-```
-
-**Windows (PowerShell):**
+**Windows.** Open PowerShell and paste this. It installs the app for your user, adds Start menu and desktop shortcuts, and needs no admin rights. Run it again to update.
 
 ```powershell
-New-Item -ItemType Directory -Force -Path "$HOME\Senzu-Ledger" | Out-Null; git clone https://github.com/cortinovisleonardo-del/Senzu-Ledger.git "$HOME\Senzu-Ledger"
-cd "$HOME\Senzu-Ledger"
-npm install
+irm https://raw.githubusercontent.com/cortinovisleonardo-del/senzu-ledger/main/install.ps1 | iex
 ```
 
-> To install somewhere else, replace `Senzu-Ledger` (or the full path) with your preferred empty folder path.
+**Any computer.** Download [Senzu-Ledger.html](https://github.com/cortinovisleonardo-del/senzu-ledger/releases/latest/download/Senzu-Ledger.html) and open it in a browser. That one file is the whole app. To update, replace it with a new download of the same name in the same folder.
 
-### 2. Choose how you want to run it
+| | Windows app | Single HTML file |
+| :--- | :--- | :--- |
+| Shortcuts and one-command update | Yes | No |
+| Card search on DOKKAN.FYI | Yes | No, use the card catalog |
+| Events and summons | Yes | Yes |
 
-#### Option A — Local dev server (recommended)
-Starts the app at **http://localhost:3000** with the built-in proxy endpoints (`/api/fyi-*` and `/api/intel/*`) enabled for fast live Intel scanning and card lookups:
+**Moving from an older copy.** Each address or file location has its own saved box. In the old copy choose **Back up and share > Download backup**, then in the new one choose **Import**.
+
+**Uninstall on Windows.** Delete `%LOCALAPPDATA%\Programs\Senzu Ledger` and the two shortcuts. Your saved box stays in the browser.
+
+## What it does
+
+- **Box**: every card you own on a radar, sorted by type. The closer a dot is to the centre, the closer the card is to its training target. Search, filter, and switch between grid, compact and list.
+- **Card pages**: kit text for each awakening stage, what "chance" means for that card, Hidden Potential, links and categories.
+- **Team**: a 3x3 rotation board for Standard and Ultimate Clash, with shared links, leader coverage and support memories. Drag cards between slots.
+- **Training**: what is left to level, most work first.
+- **Events, Summons, News**: fetched only when you press **Update**. Events show which of your cards fit; summons have odds and practice pulls.
+- **Import and back up**: JSON or CSV files, screenshots, or a shared phone screen.
+
+## Run from source
+
+Needs Node.js 20 or newer.
 
 ```bash
+git clone https://github.com/cortinovisleonardo-del/senzu-ledger.git
+cd senzu-ledger
+npm install
 npm run dev
 ```
 
-#### Option B — Production static build
-Builds the app into `dist/` and previews it locally:
+The app opens at http://localhost:3000.
 
-```bash
-npm run build
-npm run preview
-```
+### Your own feed server (optional)
 
-#### Option C — Single-file portable HTML (no server needed)
-Bundles the HTML, CSS, JavaScript, and local image assets into a single standalone file at `dist/Senzu-Ledger-Portable.html` that you can open directly in your browser:
+`npm run intel:server` starts it on port `43880`. Copy `.env.example` to `.env` to change `PORT`, `HOST`, `SENZU_INTEL_TOKEN`, `SENZU_CACHE_TTL_MS` or `SENZU_DATA_DIR`. On Ubuntu, Debian or Oracle Linux, `sudo bash scripts/setup-oracle-feed.sh` installs it as a service. Then enter its address in the app's update settings, next to **Update**.
 
-```bash
-npm run build:portable
-```
+### Releases
 
-#### Option D — Self-hosted Live Intel Feed Server (optional)
-Run the standalone Node.js Intel scraper & cache server locally or on a Linux VPS / Oracle Cloud VM (defaults to port `43880`):
-
-```bash
-npm run intel:server
-```
-
-Copy `.env.example` to `.env` if you want to customize `PORT`, `HOST`, `SENZU_INTEL_TOKEN`, `SENZU_CACHE_TTL_MS`, or `SENZU_DATA_DIR`. For Ubuntu, Debian, or Oracle Linux servers, you can also install it as a `systemd` service with:
-
-```bash
-sudo bash scripts/setup-oracle-feed.sh
-```
-
-Then click the cloud icon (`☁`) in the app's top bar to point Senzu Ledger at your server URL.
-
-#### Option E — Windows standalone EXE launcher (optional)
-On Windows (with the built-in .NET Framework `csc.exe`), build a shareable single-file executable:
+Every change to the app on `main` builds and publishes a new release through [release.yml](.github/workflows/release.yml). To build the Windows app yourself:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Shareable-EXE.ps1
 ```
-
----
 
 ## Available Scripts
 
@@ -118,7 +66,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Shareable-EX
 | `npm run build` | Build production assets to `dist/` |
 | `npm run build:bundle` | Rebuild `public/js/senzu-ledger.bundle.js` from the ordered source modules |
 | `npm run build:portable` | Build the self-contained `dist/Senzu-Ledger-Portable.html` |
-| `npm run build:all` | Run `build:bundle`, `build:portable`, and `build` in sequence |
+| `npm run build:all` | Run `build:bundle`, `build`, and `build:portable` in sequence |
 | `npm run preview` | Preview the built `dist/` site locally |
 | `npm run intel:server` | Start the standalone Live Intel Feed Server on port `43880` |
 | `npm test` | Run the automated test suite (`src/ledger.test.ts`) |
@@ -128,9 +76,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Shareable-EX
 
 ## How Live Intel Sync Works
 
-When you click **Update Intel** (or any module refresh button), Senzu Ledger resolves data using a multi-tier fallback chain:
+**Update** tries these in order and uses the first that returns data. If none does, the old data stays and the app says so.
 
-1. **Oracle Cloud / Self-Hosted Server** (if configured in Sync Settings `☁`)
+1. **Oracle Cloud / Self-Hosted Server** (if configured in update settings)
 2. **Built-in Web Proxy** (`/api/intel/feed` when running via `npm run dev`)
 3. **Local Companion Service** (`http://127.0.0.1:43871` or `43875`, if active)
 4. **Direct CORS Web Fallback** (public DokkanDB & DBZ Dokkan Wiki APIs — works even from `file://` portable builds)
@@ -141,9 +89,11 @@ When you click **Update Intel** (or any module refresh button), Senzu Ledger res
 
 ```text
 .
+├── install.ps1                       # One-line Windows installer
 ├── index.html                        # App shell & views (Box, Team, Training, Intel Hub)
 ├── public/
 │   ├── assets/dokkan-icons/          # Local Dokkan status & mechanic icons
+│   ├── assets/fonts/                 # Sofia Sans, self-hosted (OFL)
 │   ├── css/                          # Ordered stylesheets (01..04)
 │   └── js/                           # Ordered source modules + generated bundle
 │       ├── 01-state-and-catalog.js
@@ -166,7 +116,7 @@ When you click **Update Intel** (or any module refresh button), Senzu Ledger res
 │   ├── SenzuLauncher.cs              # Windows launcher wrapper
 │   └── Start-Ledger-Catalog-Service.ps1
 ├── src/
-│   └── ledger.test.ts                # Unit & integration tests (34 tests)
+│   └── ledger.test.ts                # Unit & integration tests 
 ├── vite.config.ts                    # Vite config + local dev proxy middleware
 ├── .env.example                      # Optional environment variables
 └── package.json
@@ -179,7 +129,7 @@ When you click **Update Intel** (or any module refresh button), Senzu Ledger res
 ## Troubleshooting
 
 - **Edits to `public/js/0*.js` aren't showing up:** Run `npm run build:bundle` to regenerate `public/js/senzu-ledger.bundle.js`, then hard-refresh the browser.
-- **Intel cache looks stale:** Click **Update Intel** in the top bar. If you want to clear only cached Intel data without touching your saved box/teams, delete `senzu-intel-cache-v1` in your browser's DevTools `localStorage` (leave `senzu-ledger-v1` intact).
+- **Intel cache looks stale:** Click **Update** in the top bar. If you want to clear only cached Intel data without touching your saved box/teams, delete `senzu-intel-cache-v1` in your browser's DevTools `localStorage` (leave `senzu-ledger-v1` intact).
 - **Port `3000` is already in use:** Stop the existing process or launch Vite on another port with `npx vite --port=3001 --host=0.0.0.0`.
 - **Portable HTML opened via `file://`:** Live banners and events automatically fall back to direct CORS APIs (DokkanDB & DBZ Dokkan Wiki). Running `npm run dev` enables the additional local proxy routes for DOKKAN.FYI news and search.
 

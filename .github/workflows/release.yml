@@ -1,0 +1,95 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: [index.html, 'public/**', 'scripts/**', .github/workflows/release.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest # the EXE is compiled with the C# compiler that ships with Windows
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:bundle
+      - run: npm run lint
+      - run: npm test
+      - name: Build the web page and the Windows app
+        shell: powershell
+        run: |
+          ./scripts/Build-Shareable-EXE.ps1 -OutputExePath "$PWD\release\Senzu-Ledger.exe" -PortableHtmlPath "$PWD\release\Senzu-Ledger.html"
+      - name: Start the Windows app and load its page
+        shell: powershell
+        run: |
+          $app = Start-Process release\Senzu-Ledger.exe -PassThru
+          try {
+            $page = $null
+            foreach ($i in 1..20) {
+              Start-Sleep -Seconds 1
+              try { $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/; break } catch { }
+            }
+            if (-not $page -or $page.Content -notmatch 'senzu-portable-app') { throw 'The Windows app did not serve its page.' }
+            $second = Start-Process release\Senzu-Ledger.exe -PassThru
+            if (-not $second.WaitForExit(20000)) { Stop-Process -Id $second.Id -Force; throw 'A second copy did not hand over to the first.' }
+          } finally { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue }
+      - name: Check that the installer parses
+        shell: powershell
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { throw ($errors | Out-String) }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: senzu-ledger
+          path: release/
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: senzu-ledger
+          path: release
+      - run: >
+          gh release create "v1.0.${{ github.run_number }}" release/*
+          --repo "${{ github.repository }}" --target "${{ github.sha }}"
+          --title "Senzu Ledger 1.0.${{ github.run_number }}" --generate-notes --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  install:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - name: Install with the line from the README, then update while the app is running
+        shell: powershell
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\Senzu Ledger\Senzu-Ledger.exe"
+          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 5
+          if ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/).Content -notmatch 'senzu-portable-app') { throw 'The installed app did not serve its page.' }
+          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+          if (-not $app.WaitForExit(5000)) { throw 'The update left the old copy running.' }
+          foreach ($place in 'Programs', 'Desktop') {
+            $link = Join-Path ([Environment]::GetFolderPath($place)) 'Senzu Ledger.lnk'
+            if ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne $exe) { throw "Bad shortcut: $link" }
+          }
+          if (Test-Path "$exe.download") { throw 'The download was left behind.' }

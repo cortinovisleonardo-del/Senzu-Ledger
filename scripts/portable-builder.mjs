@@ -56,6 +56,7 @@ function mimeFromExt(filePath) {
   if (ext === '.webp') return 'image/webp';
   if (ext === '.gif') return 'image/gif';
   if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.woff2') return 'font/woff2';
   return 'application/octet-stream';
 }
 
@@ -66,11 +67,11 @@ function walkAssets(dir, baseDir, outMap) {
     const full = path.join(dir, entry.name);
     const rel = path.relative(baseDir, full).replace(/\\/g, '/');
     if (entry.isDirectory()) {
-      if (rel === 'assets/aistudio' || rel === 'js' || rel === 'css') continue;
+      if (rel === 'js' || rel === 'css') continue;
       walkAssets(full, baseDir, outMap);
       continue;
     }
-    if (!/\.(png|svg|webp|gif|jpg|jpeg)$/i.test(entry.name)) continue;
+    if (!/\.(png|svg|webp|gif|jpg|jpeg|woff2)$/i.test(entry.name)) continue;
     const mime = mimeFromExt(full);
     const b64 = fs.readFileSync(full).toString('base64');
     outMap[rel] = `data:${mime};base64,${b64}`;

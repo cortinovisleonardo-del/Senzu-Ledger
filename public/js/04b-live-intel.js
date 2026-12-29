@@ -32,14 +32,10 @@ function decodeHtmlEntities(str) {
 
 function showToast(msg, kind) {
   if (typeof toast === 'function') {
-    toast(msg, kind === 'error' ? 'bad' : kind === 'info' ? 'amber' : 'ok');
+    toast(msg, kind === 'error' ? 'error' : kind === 'info' ? 'amber' : 'ok');
   }
 }
 
-function intelFallbackImg() {
-  if (typeof resolveLocalAsset === 'function') return resolveLocalAsset('SenzuPointer.png');
-  return 'SenzuPointer.png';
-}
 
 function createTimeoutFetch(url, options, timeoutMs) {
   var opts = Object.assign({}, options || {});
@@ -90,23 +86,33 @@ function playSummonChime(tier) {
 // CACHE & STATE INITIALIZATION
 // --------------------------------------------------------------------------
 
-function loadCachedIntel() {
-  try {
-    const raw = localStorage.getItem(INTEL_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
+// Each region keeps its own cache. The un-suffixed key is the older single cache, still read.
+function loadCachedIntel(region) {
+  for (const key of [`${INTEL_CACHE_KEY}:${region}`, INTEL_CACHE_KEY]) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || 'null');
+      if (intelFeedHasContent(parsed) && (parsed.activeRegion || 'global') === region) return parsed;
+    } catch {
+      // Unreadable cache entry: try the next one
+    }
   }
+  return null;
 }
 
 function saveCachedIntel(data) {
   try {
-    localStorage.setItem(INTEL_CACHE_KEY, JSON.stringify(data));
+    localStorage.setItem(`${INTEL_CACHE_KEY}:${data.activeRegion}`, JSON.stringify(data));
   } catch {
-    // Ignore storage quota
+    showToast('Updated, but there was no room to keep it for next time.', 'info');
   }
+}
+
+function emptyIntel(region) {
+  return { events: [], banners: [], news: [], schedule: [], lastUpdated: null, activeRegion: region, source: '' };
+}
+
+function intelFeedHasContent(feed) {
+  return Boolean(feed && ['events', 'banners', 'schedule', 'news'].some((k) => Array.isArray(feed[k]) && feed[k].length));
 }
 
 function initLiveIntelState() {
@@ -130,20 +136,7 @@ function initLiveIntelState() {
     };
   }
 
-  const cached = loadCachedIntel();
-  if (cached && (Array.isArray(cached.events) || Array.isArray(cached.banners))) {
-    state.intelData = cached;
-  } else {
-    state.intelData = {
-      events: [],
-      banners: [],
-      news: [],
-      schedule: [],
-      lastUpdated: null,
-      activeRegion: state.region,
-      source: 'offline-empty'
-    };
-  }
+  state.intelData = loadCachedIntel(state.region) || emptyIntel(state.region);
 }
 
 function unwrapIntelFeedPayload(json) {
@@ -160,22 +153,39 @@ function unwrapIntelFeedPayload(json) {
 // --------------------------------------------------------------------------
 
 let intelSyncInFlight = false;
+let intelSyncError = '';
+
+// One line for the status text beside the update button and on every Intel page.
+function renderIntelStatus() {
+  const data = state.intelData || {};
+  const when = data.lastUpdated ? new Date(data.lastUpdated).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const text = intelSyncInFlight ? 'Checking sources…'
+    : intelSyncError ? intelSyncError + (when ? ' Showing data from ' + when + '.' : '')
+    : when ? 'Updated ' + when + ' from ' + (data.source || 'web') : 'Not updated yet';
+  document.querySelectorAll('[data-intel-status]').forEach((el) => {
+    el.textContent = text;
+    el.classList.toggle('is-error', Boolean(intelSyncError) && !intelSyncInFlight);
+  });
+}
 
 async function syncLiveIntel({ force = true, silent = false } = {}) {
   if (intelSyncInFlight) return false;
   intelSyncInFlight = true;
+  intelSyncError = '';
 
   const updateBtn = document.getElementById('intel-update-btn');
   const btnLabel = document.getElementById('intel-btn-label');
   const setSpinning = function (on) {
     if (updateBtn) updateBtn.classList.toggle('syncing', !!on);
-    if (btnLabel) btnLabel.textContent = on ? 'Syncing…' : 'Update Intel';
-    ['events-force-refresh', 'banners-force-refresh', 'banners-empty-refresh-btn', 'news-force-refresh'].forEach(function (id) {
+    if (updateBtn) updateBtn.disabled = !!on;
+    if (btnLabel) btnLabel.textContent = on ? 'Updating…' : 'Update';
+    ['events-empty-trigger', 'banners-empty-refresh-btn'].forEach(function (id) {
       var b = document.getElementById(id);
       if (b) b.disabled = !!on;
     });
   };
   setSpinning(true);
+  renderIntelStatus();
 
   try {
     const region = state.region === 'jp' ? 'jp' : 'global';
@@ -196,9 +206,9 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
         if (resp.ok) {
           const json = await resp.json();
           const unwrapped = unwrapIntelFeedPayload(json);
-          if (unwrapped) {
+          if (intelFeedHasContent(unwrapped)) {
             feedResult = unwrapped;
-            activeSourceName = 'Oracle Cloud Server';
+            activeSourceName = 'your feed server';
           }
         }
       } catch {
@@ -214,9 +224,9 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
         if (resp.ok) {
           const json = await resp.json();
           const unwrapped = unwrapIntelFeedPayload(json);
-          if (unwrapped) {
+          if (intelFeedHasContent(unwrapped)) {
             feedResult = unwrapped;
-            activeSourceName = 'Web Fallback Proxy';
+            activeSourceName = 'DokkanDB and Dokkan Wiki';
           }
         }
       } catch {
@@ -234,9 +244,9 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
           if (resp.ok) {
             const json = await resp.json();
             const unwrapped = unwrapIntelFeedPayload(json);
-            if (unwrapped) {
+            if (intelFeedHasContent(unwrapped)) {
               feedResult = unwrapped;
-              activeSourceName = `Local Companion (Port ${port})`;
+              activeSourceName = 'the local helper';
               localCompanionBase = `http://127.0.0.1:${port}`;
               break;
             }
@@ -255,9 +265,10 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
     // Tier 4: Direct Client-Side DokkanDB + MediaWiki APIs (100% CORS-Friendly)
     if (!feedResult && preferredSource !== 'oracle') {
       try {
-        feedResult = await fetchClientSideWikiIntel(region, localCompanionBase);
-        if (feedResult && (feedResult.events?.length || feedResult.banners?.length || feedResult.schedule?.length)) {
-          activeSourceName = localCompanionBase ? 'Web Fallback + Local Proxy' : 'Direct DokkanDB + Wiki (Web)';
+        const direct = await fetchClientSideWikiIntel(region, localCompanionBase);
+        if (intelFeedHasContent(direct)) {
+          feedResult = direct;
+          activeSourceName = 'DokkanDB and Dokkan Wiki';
         }
       } catch {
         // Client-side direct fetch failed
@@ -269,36 +280,34 @@ async function syncLiveIntel({ force = true, silent = false } = {}) {
       feedResult.activeRegion = region;
       feedResult.lastUpdated = new Date().toISOString();
       state.intelData = feedResult;
-      state.selectedEvent = (feedResult.events && feedResult.events[0]) || null;
-      state.selectedBanner = (feedResult.banners && feedResult.banners[0]) || null;
+      state.selectedEvent = null;
+      state.selectedBanner = null;
       saveCachedIntel(feedResult);
 
-      updateIntelBadges();
-      if (state.view === 'events') renderEventsView();
-      if (state.view === 'banners') renderBannersView();
-      if (state.view === 'news') renderNewsView();
+      renderIntelViews();
 
       if (!silent) {
         showToast(
-          `Synced Dokkan Intel (${region.toUpperCase()}) via ${activeSourceName}: ${feedResult.events?.length || 0} events, ${feedResult.banners?.length || 0} banners`,
+          `Updated ${region === 'jp' ? 'Japan' : 'Global'}: ${feedResult.events?.length || 0} events, ${feedResult.banners?.length || 0} banners.`,
           'success'
         );
       }
       return true;
     } else {
-      if (!silent) {
-        showToast('Could not reach Oracle server or Web fallback. Check your internet connection.', 'error');
-      }
+      intelSyncError = preferredSource === 'oracle'
+        ? (state.oracleFeedUrl ? 'Your feed server did not answer.' : 'No feed server address is set.')
+        : 'None of the sources answered.';
+      if (!silent) showToast(intelSyncError + ' Nothing was changed. Check your connection, then update again.', 'error');
       return false;
     }
   } catch (err) {
-    if (!silent) {
-      showToast('Live Intel sync error: ' + (err && err.message ? err.message : 'Network error'), 'error');
-    }
+    intelSyncError = 'The update stopped: ' + (err && err.message ? err.message : 'network error') + '.';
+    if (!silent) showToast(intelSyncError, 'error');
     return false;
   } finally {
-    setSpinning(false);
     intelSyncInFlight = false;
+    setSpinning(false);
+    renderIntelStatus();
   }
 }
 
@@ -924,18 +933,7 @@ async function fetchClientSideWikiIntel(region, localCompanionBase) {
     } catch { }
   }
 
-  // Hydrate top 2 banners & top 2 events in background without blocking feed return
-  const topEvents = events.filter(function (e) { return e.category === 'challenge' || e.category === 'eza'; }).slice(0, 2);
-  const topBanners = banners.filter(function (b) { return b.status !== 'ended'; }).slice(0, 3);
-  Promise.allSettled([
-    ...topEvents.map(function (ev) { return hydrateEventDetailClient(ev); }),
-    ...topBanners.map(function (b) { return hydrateBannerDetailClient(b); })
-  ]).then(function () {
-    if (state.view === 'events') renderEventsView();
-    if (state.view === 'banners') renderBannersView();
-  }).catch(function () {});
-
-  return {
+  const feed = {
     events: events.slice(0, 36),
     banners: banners.slice(0, 80),
     news: news.slice(0, 15),
@@ -945,6 +943,20 @@ async function fetchClientSideWikiIntel(region, localCompanionBase) {
       wiki: { status: frontHtml ? 'ok' : 'unavailable', count: events.length }
     }
   };
+
+  // Hydrate top 2 banners & top 2 events in background without blocking feed return
+  const topEvents = events.filter(function (e) { return e.category === 'challenge' || e.category === 'eza'; }).slice(0, 2);
+  const topBanners = banners.filter(function (b) { return b.status !== 'ended'; }).slice(0, 3);
+  Promise.allSettled([
+    ...topEvents.map(function (ev) { return hydrateEventDetailClient(ev); }),
+    ...topBanners.map(function (b) { return hydrateBannerDetailClient(b); })
+  ]).then(function () {
+    if (state.intelData === feed) saveCachedIntel(feed);
+    if (state.view === 'events') renderEventsView();
+    if (state.view === 'banners') renderBannersView();
+  }).catch(function () {});
+
+  return feed;
 }
 
 async function hydrateEventDetailClient(ev) {
@@ -1168,43 +1180,49 @@ async function hydrateBannerDetailClient(banner) {
 // TOPBAR & SIDEBAR BADGES
 // --------------------------------------------------------------------------
 
-function updateIntelBadges() {
-  const intel = state.intelData || {};
-  const eventsCount = intel.events?.length || 0;
-  const bannersCount = intel.banners?.length || 0;
-  const newsCount = (intel.news?.length || 0) + (intel.schedule?.length || 0);
-
-  const eventsBadge = document.getElementById('nav-events-badge');
-  const bannersBadge = document.getElementById('nav-banners-badge');
-  const newsBadge = document.getElementById('nav-news-badge');
-
-  if (eventsBadge) eventsBadge.textContent = eventsCount > 0 ? String(eventsCount) : '—';
-  if (bannersBadge) bannersBadge.textContent = bannersCount > 0 ? String(bannersCount) : '—';
-  if (newsBadge) newsBadge.textContent = newsCount > 0 ? String(newsCount) : '—';
-
-  const regionBadge = document.getElementById('region-badge');
-  if (regionBadge) regionBadge.textContent = (state.region || 'global').toUpperCase();
-
-  const oracleBtn = document.getElementById('oracle-config-open');
-  if (oracleBtn) {
-    if (state.oracleFeedUrl && state.oracleFeedUrl.trim()) {
-      oracleBtn.classList.add('online');
-      oracleBtn.title = `Oracle Cloud connected: ${state.oracleFeedUrl}`;
-    } else {
-      oracleBtn.classList.remove('online');
-      oracleBtn.title = 'Oracle Cloud & Web Sync Settings';
-    }
-  }
+function regionName(region) {
+  return region === 'jp' ? 'Japan' : 'Global';
 }
 
-function toggleRegion() {
-  state.region = state.region === 'jp' ? 'global' : 'jp';
-  if (typeof save === 'function') save();
+function updateIntelBadges() {
+  const intel = state.intelData || {};
+  const setCount = (id, n) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = n > 0 ? String(n) : '';
+  };
+  setCount('nav-events-badge', (intel.events || []).filter(isEventActiveNow).length);
+  setCount('nav-banners-badge', (intel.banners || []).filter(isBannerActiveNow).length);
+  setCount('nav-news-badge', (intel.news?.length || 0) + (intel.schedule?.length || 0));
+  document.querySelectorAll('[data-region]').forEach((btn) => {
+    const on = btn.getAttribute('data-region') === (state.region || 'global');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function renderIntelViews() {
   updateIntelBadges();
-  showToast(`Switched release region to ${state.region.toUpperCase()}. Click "Update Intel" to load ${state.region.toUpperCase()} data.`, 'info');
+  renderIntelStatus();
   if (state.view === 'events') renderEventsView();
   if (state.view === 'banners') renderBannersView();
   if (state.view === 'news') renderNewsView();
+}
+
+function intelLink(url, label, cls) {
+  if (!/^https?:\/\//i.test(String(url || ''))) return '';
+  return `<a class="${cls || 'text-btn'}" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)} ${icon('external-link')}</a>`;
+}
+
+function setRegion(region) {
+  const next = region === 'jp' ? 'jp' : 'global';
+  if (next === state.region || intelSyncInFlight) return;
+  state.region = next;
+  state.selectedEvent = null;
+  state.selectedBanner = null;
+  intelSyncError = '';
+  state.intelData = loadCachedIntel(next) || emptyIntel(next);
+  save();
+  renderIntelViews();
 }
 
 // --------------------------------------------------------------------------
@@ -1248,241 +1266,143 @@ function isEventActiveNow(ev) {
 let currentEventCategory = 'all';
 let currentEventSearch = '';
 
+const EVENT_KINDS = { challenge: 'Challenge', eza: 'Extreme Z-Battle', growth: 'Growth and story' };
+
+function eventTimeText(ev) {
+  if (ev.startAt && new Date(ev.startAt).getTime() > Date.now()) {
+    return 'Starts in ' + formatIntelCountdown(ev.startAt, '').replace(' left', '');
+  }
+  if (ev.endAt) return formatIntelCountdown(ev.endAt, 'Open');
+  return ev.status === 'upcoming' ? 'Upcoming' : ev.status === 'ended' ? 'Ended' : 'No end date';
+}
+
 function renderEventsView() {
-  const intel = state.intelData || {};
-  const allEvents = Array.isArray(intel.events) ? intel.events : [];
-  const activeEvents = allEvents.filter(isEventActiveNow);
-
-  const totalEl = document.getElementById('events-count-total');
-  const challengeEl = document.getElementById('events-count-challenge');
-  const ezaEl = document.getElementById('events-count-eza');
-  const regionEl = document.getElementById('events-region-label');
-
-  if (totalEl) totalEl.textContent = String(activeEvents.length);
-  if (challengeEl) challengeEl.textContent = String(activeEvents.filter((e) => e.category === 'challenge').length);
-  if (ezaEl) ezaEl.textContent = String(activeEvents.filter((e) => e.category === 'eza').length);
-  if (regionEl) regionEl.textContent = (state.region || 'global').toUpperCase();
-
+  const allEvents = Array.isArray(state.intelData?.events) ? state.intelData.events : [];
+  const query = currentEventSearch.toLowerCase();
   const filtered = allEvents.filter((ev) => {
     if (currentEventCategory !== 'all' && ev.category !== currentEventCategory) return false;
-    if (currentEventSearch) {
-      const q = currentEventSearch.toLowerCase();
-      const titleMatch = (ev.title || '').toLowerCase().includes(q);
-      const descMatch = ((ev.summary || ev.description) || '').toLowerCase().includes(q);
-      const catMatch = (ev.category || '').toLowerCase().includes(q);
-      if (!titleMatch && !descMatch && !catMatch) return false;
-    }
-    return true;
-  }).sort((a, b) => {
-    const aActive = isEventActiveNow(a);
-    const bActive = isEventActiveNow(b);
-    if (aActive !== bActive) return aActive ? -1 : 1;
-    return 0;
+    return !query || `${ev.title || ''} ${ev.summary || ev.description || ''}`.toLowerCase().includes(query);
+  }).sort((a, b) => Number(isEventActiveNow(b)) - Number(isEventActiveNow(a)));
+
+  document.querySelectorAll('[data-event-count]').forEach((el) => {
+    const cat = el.getAttribute('data-event-count');
+    el.textContent = String(allEvents.filter((e) => cat === 'all' || e.category === cat).length);
   });
 
   const grid = document.getElementById('events-cards-grid');
   const emptyState = document.getElementById('events-empty-state');
-
   if (!grid) return;
+  const view = document.getElementById('view-events');
+  if (view) view.classList.toggle('is-empty', !allEvents.length);
+  if (emptyState) emptyState.hidden = allEvents.length > 0;
   grid.innerHTML = '';
-
-  if (filtered.length === 0) {
-    if (emptyState) {
-      emptyState.hidden = false;
-      emptyState.classList.add('show');
-    }
-    return;
-  }
-  if (emptyState) {
-    emptyState.hidden = true;
-    emptyState.classList.remove('show');
+  if (allEvents.length && !filtered.length) {
+    grid.innerHTML = '<div class="synergy-empty"><b>No events match.</b><p>Try another name or show all kinds.</p></div>';
   }
 
   filtered.forEach((ev) => {
-    const isAct = isEventActiveNow(ev);
-    const card = document.createElement('div');
-    card.className = 'event-card-item' + (!isAct ? ' is-concluded' : '') + (state.selectedEvent?.id === ev.id ? ' selected' : '');
+    const active = isEventActiveNow(ev);
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'event-card-item' + (active ? '' : ' is-concluded') + (state.selectedEvent?.id === ev.id ? ' selected' : '');
     card.setAttribute('data-event-id', ev.id);
-
-    const readiness = calculateEventBoxReadiness(ev);
-    const immList = (ev.globalImmunities && ev.globalImmunities.length)
-      ? ev.globalImmunities
-      : (ev.immunities && ev.immunities.length)
-        ? ev.immunities
-        : (ev.category === 'challenge' ? ['Stun Immune', 'Seal Immune'] : ['Category Weakness']);
-
-    const immunitiesHtml = immList
-      .slice(0, 3)
-      .map((im) => {
-        const isDanger = /dodge|slot lock|aoe/i.test(im);
-        return `<span class="immunity-chip ${isDanger ? 'danger' : 'warning'}">${escapeHtml(im)}</span>`;
-      })
-      .join('');
-
-    const tagClass = ev.category === 'challenge' ? 'tag-challenge' : ev.category === 'eza' ? 'tag-eza' : 'tag-growth';
-    const periodText = ev.endAt
-      ? formatIntelCountdown(ev.endAt, 'Active')
-      : ev.startAt
-        ? 'Starts ' + formatIntelCountdown(ev.startAt, 'Soon')
-        : (ev.period || (ev.status === 'upcoming' ? 'Upcoming' : ev.status === 'ended' ? 'Ended' : 'Active'));
-    const isEnded = !isAct && (periodText === 'Ended' || ev.status === 'ended');
-
+    card.setAttribute('aria-pressed', state.selectedEvent?.id === ev.id ? 'true' : 'false');
+    const match = calculateEventBoxReadiness(ev);
     card.innerHTML = `
-      <div class="event-thumb-wrap">
-        ${ev.imageUrl ? `<img src="${escapeHtml(ev.imageUrl)}" alt="${escapeHtml(ev.title)}" loading="lazy" onerror="this.style.display='none'">` : `<span class="placeholder-glyph">⚔</span>`}
-      </div>
-      <div class="event-info-col">
-        <div class="event-meta-line">
-          <span class="event-category-tag ${tagClass}">${escapeHtml((ev.category || 'event').toUpperCase())}</span>
-          <span class="badge-pill ${isEnded ? 'pill-ended' : ''}">${escapeHtml(periodText)}</span>
-        </div>
-        <h3 class="event-title-h3">${escapeHtml(ev.title)}</h3>
-        <p class="event-detail-desc">${escapeHtml(ev.summary || ev.description || 'Boss phases, immunities, and recommended categories.')}</p>
-        <div class="event-immunities-row">${immunitiesHtml}</div>
-      </div>
-      <div class="event-readiness-col">
-        <span class="readiness-pill ${readiness.count >= 6 ? 'ready' : ''}" title="${escapeHtml(readiness.label)}">${readiness.count}/6 In Box</span>
-        <button type="button" class="btn btn-quiet btn-mini">Inspect ↗</button>
-      </div>
+      <span class="event-thumb-wrap">
+        ${ev.imageUrl ? `<img src="${escapeHtml(ev.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+        ${icon('events')}
+      </span>
+      <span class="event-info-col">
+        <b class="event-title-h3">${escapeHtml(ev.title)}</b>
+        <span class="event-meta-line">${escapeHtml(EVENT_KINDS[ev.category] || 'Event')}${match.known ? ` · ${match.count} of your cards fit` : ''}</span>
+      </span>
+      <span class="event-time tabular">${escapeHtml(eventTimeText(ev))}</span>
     `;
-
-    card.addEventListener('click', async () => {
-      state.selectedEvent = ev;
-      renderEventsView();
-      renderEventDetailInspector(ev);
-      if (!ev.cheatSheetLoaded && ev.wikiPage) {
-        await hydrateEventDetailClient(ev);
-        if (state.selectedEvent && state.selectedEvent.id === ev.id) {
-          renderEventDetailInspector(ev);
-        }
-      }
-    });
-
+    card.addEventListener('click', () => selectEvent(ev));
     grid.appendChild(card);
   });
 
-  if (state.selectedEvent) {
-    renderEventDetailInspector(state.selectedEvent);
-  }
+  renderEventDetailInspector(allEvents.find((e) => e.id === state.selectedEvent?.id) || null);
 }
 
-function calculateEventBoxReadiness(ev) {
-  const boxUnits = Array.isArray(state.box) ? state.box : [];
-  if (!boxUnits.length) return { count: 0, label: '0 units in box' };
-
-  const weaknesses = Array.isArray(ev && ev.weaknesses) ? ev.weaknesses : [];
-  let readyUnits = boxUnits.filter((u) => u && (u.rarity === 'LR' || u.rarity === 'UR'));
-  if (weaknesses.length) {
-    const matched = readyUnits.filter((u) => {
-      const cats = Array.isArray(u.categories) ? u.categories : [];
-      return cats.some((c) => weaknesses.some((w) => String(c).toLowerCase().includes(String(w).toLowerCase())));
-    });
-    if (matched.length > 0) readyUnits = matched;
+async function selectEvent(ev) {
+  state.selectedEvent = ev;
+  ev.detailLoading = Boolean(ev.wikiPage && !ev.cheatSheetLoaded);
+  renderEventsView();
+  const card = document.querySelector('.event-card-item.selected');
+  if (card) card.focus({ preventScroll: true });
+  if (window.matchMedia('(max-width: 1100px)').matches) {
+    document.getElementById('event-detail-panel').scrollIntoView({ block: 'start' });
   }
-  const count = Math.min(6, readyUnits.length);
-  return {
-    count,
-    label: count >= 6 ? 'Full squad available in your box!' : `${count} / 6 units ready`
-  };
+  if (!ev.detailLoading) return;
+  await hydrateEventDetailClient(ev).catch(() => {});
+  ev.detailLoading = false;
+  if (state.intelData?.events?.includes(ev)) saveCachedIntel(state.intelData);
+  if (state.selectedEvent === ev && state.view === 'events') renderEventsView();
+}
+
+// Counts cards in the box that share a category with the event's listed weaknesses.
+function calculateEventBoxReadiness(ev) {
+  const weaknesses = (ev?.weaknesses || []).map((w) => String(w).toLowerCase());
+  if (!weaknesses.length) return { known: false, count: 0, cards: [] };
+  const cards = (state.box || []).filter((c) =>
+    (c.categories || []).some((cat) => weaknesses.includes(String(cat).toLowerCase())));
+  return { known: true, count: cards.length, cards };
 }
 
 function renderEventDetailInspector(ev) {
   const emptyPanel = document.getElementById('event-detail-empty');
   const contentPanel = document.getElementById('event-detail-content');
   if (!contentPanel) return;
+  if (emptyPanel) emptyPanel.hidden = Boolean(ev);
+  contentPanel.hidden = !ev;
+  if (!ev) return;
 
-  if (emptyPanel) emptyPanel.hidden = true;
-  contentPanel.hidden = false;
-
-  const rawPhases = (ev.stages && ev.stages.length)
-    ? ev.stages
-    : (ev.bossPhases && ev.bossPhases.length)
-      ? ev.bossPhases
-      : [
-          {
-            name: ev.title,
-            bossTypes: ['AGL', 'STR'],
-            immunities: (ev.globalImmunities && ev.globalImmunities.length) ? ev.globalImmunities : ['Stun Immune', 'Seal Immune'],
-            notes: ev.wikiPage ? 'Click "Build Team" below or open full stage links for phase stats.' : 'Standard event rules apply.'
-          }
-        ];
-
-  const phasesHtml = rawPhases
-    .map((ph, idx) => {
-      const typeText = Array.isArray(ph.bossTypes) && ph.bossTypes.length
-        ? ph.bossTypes.join(' / ')
-        : (ph.type || 'VAR');
-      const imms = (ph.immunities && ph.immunities.length) ? ph.immunities : [];
-      return `
-    <div class="boss-phase-card">
-      <div class="phase-card-top">
-        <b>${escapeHtml(ph.name || `Stage ${idx + 1}`)}</b>
-        <span class="phase-type-pill badge-pill" style="color:#ffd86b">${escapeHtml(typeText)}</span>
-      </div>
-      ${ph.damageReduction || ph.hp ? `
-      <div class="phase-stats-row">
-        ${ph.damageReduction ? `<span>DMG REDUCTION: <b>${escapeHtml(ph.damageReduction)}</b></span>` : ''}
-        ${ph.hp ? `<span>EST. HP: <b>${escapeHtml(ph.hp)}</b></span>` : ''}
-      </div>` : ''}
-      ${imms.length ? `
-      <div class="event-immunities-row">
-        ${imms.map((im) => `<span class="immunity-chip danger">${escapeHtml(im)}</span>`).join('')}
-      </div>` : ''}
-      ${(ph.notes || ph.note) ? `<p style="margin:6px 0 0;font-size:11.5px;color:var(--muted)">${escapeHtml(ph.notes || ph.note)}</p>` : ''}
-    </div>
-  `;
-    })
-    .join('');
-
-  const recCategories = (ev.weaknesses && ev.weaknesses.length)
-    ? ev.weaknesses
-    : (ev.recommendedCategories && ev.recommendedCategories.length)
-      ? ev.recommendedCategories
-      : ['Realm of Gods', 'Pure Saiyans', 'Super Heroes'];
-
+  const chips = (list, cls) => list.map((x) => `<span class="${cls}">${escapeHtml(x)}</span>`).join('');
+  const stages = ev.stages && ev.stages.length ? ev.stages : ev.bossPhases || [];
+  const immunities = ev.globalImmunities && ev.globalImmunities.length ? ev.globalImmunities : ev.immunities || [];
+  const weaknesses = ev.weaknesses || [];
+  const match = calculateEventBoxReadiness(ev);
   const links = ev.sourceLinks || clientBuildCrossSourceLinks(ev.title, state.region, { kind: 'event', wikiPage: ev.wikiPage });
 
-  contentPanel.innerHTML = `
-    <div class="inspector-kicker">CHEAT SHEET INSPECTOR</div>
-    <div class="event-inspector-head" style="display:flex;align-items:center;gap:12px;margin:4px 0 8px">
-      ${ev.imageUrl ? `<div class="event-thumb-wrap" style="width:56px;height:56px"><img src="${escapeHtml(ev.imageUrl)}" alt="${escapeHtml(ev.title)}" loading="lazy" onerror="this.parentElement.style.display='none'"></div>` : ''}
-      <div style="min-width:0;flex:1">
-        <h3 style="margin:0 0 4px">${escapeHtml(ev.title)}</h3>
-        <p style="margin:0">${escapeHtml(ev.summary || ev.description || 'Boss phases, immunities, and weaknesses breakdown.')}</p>
-      </div>
-    </div>
-    
-    <div class="boss-phases-grid">
-      <div class="inspector-kicker">STAGES &amp; BOSS IMMUNITIES</div>
-      ${phasesHtml}
-    </div>
-
-    <div class="cheat-sheet-recommendations">
-      <div class="inspector-kicker">WEAKNESSES &amp; RECOMMENDED CATEGORIES</div>
-      <div>
-        ${recCategories.map((c) => `<span class="rec-category-chip">${escapeHtml(c)}</span>`).join('')}
-      </div>
-    </div>
-
-    <div class="cheat-sheet-recommendations" style="display:flex;gap:8px;flex-wrap:wrap">
-      <a class="btn btn-quiet btn-mini" href="${escapeHtml(links.wiki)}" target="_blank" rel="noopener noreferrer">Wiki ↗</a>
-      <a class="btn btn-quiet btn-mini" href="${escapeHtml(links.dokkaninfo)}" target="_blank" rel="noopener noreferrer">DokkanInfo ↗</a>
-      <a class="btn btn-quiet btn-mini" href="${escapeHtml(links.dokkandb)}" target="_blank" rel="noopener noreferrer">DokkanDB ↗</a>
-      <a class="btn btn-quiet btn-mini" href="${escapeHtml(links.dokkanfyi)}" target="_blank" rel="noopener noreferrer">DOKKAN.FYI ↗</a>
-    </div>
-
-    <button type="button" class="btn btn-primary build-for-event-btn" id="build-for-event-action">
-      <span>⌘</span> Build Team for this Event
-    </button>
-  `;
-
-  const buildBtn = document.getElementById('build-for-event-action');
-  if (buildBtn) {
-    buildBtn.addEventListener('click', () => {
-      setView('team');
-      showToast(`Switched to Team Builder for ${ev.title}!`, 'info');
-    });
+  let sheet;
+  if (ev.detailLoading) {
+    sheet = '<p class="inspector-note" role="status">Loading the cheat sheet from Dokkan Wiki…</p>';
+  } else if (!stages.length && !immunities.length && !weaknesses.length) {
+    sheet = `<p class="inspector-note">No cheat sheet ${ev.cheatSheetLoaded ? 'could be read from the wiki page' : 'loaded'} for this event. The links below have the full stage details.</p>`;
+  } else {
+    sheet = `
+      ${weaknesses.length ? `<h4>Weak to these categories</h4><div class="chip-row">${chips(weaknesses, 'rec-category-chip')}</div>` : ''}
+      ${immunities.length ? `<h4>Immunities</h4><div class="chip-row">${chips(immunities, 'immunity-chip')}</div>` : ''}
+      ${stages.length ? `<h4>Stages</h4><div class="boss-phases-grid">${stages.map((ph, idx) => `
+        <div class="boss-phase-card">
+          <div class="phase-card-top"><b>${escapeHtml(ph.name || `Stage ${idx + 1}`)}</b>
+            <span>${(ph.bossTypes || []).map((t) => `<i class="type-tag type-${escapeHtml(String(t).toLowerCase())}">${escapeHtml(t)}</i>`).join('')}</span></div>
+          ${ph.damageReduction || ph.hp ? `<div class="phase-stats-row">${ph.damageReduction ? `<span>Damage reduction <b>${escapeHtml(ph.damageReduction)}</b></span>` : ''}${ph.hp ? `<span>HP <b>${escapeHtml(ph.hp)}</b></span>` : ''}</div>` : ''}
+          ${(ph.immunities || []).length ? `<p>${escapeHtml(ph.immunities.join(', '))}</p>` : ''}
+          ${ph.notes || ph.note ? `<p>${escapeHtml(ph.notes || ph.note)}</p>` : ''}
+        </div>`).join('')}</div>` : ''}`;
   }
+
+  contentPanel.innerHTML = `
+    <div class="event-inspector-head">
+      <h3>${escapeHtml(ev.title)}</h3>
+      <p>${escapeHtml(EVENT_KINDS[ev.category] || 'Event')} · ${escapeHtml(eventTimeText(ev))}</p>
+    </div>
+    ${match.known ? `<h4>Cards in your box that fit</h4>${match.count
+      ? `<div class="fit-cards">${match.cards.slice(0, 12).map((c) => `<button type="button" class="fit-card" data-fit-card="${escapeHtml(c.id)}" aria-label="${escapeHtml(c.name)}" title="${escapeHtml(c.name)}">${art(c, 'fit-art')}</button>`).join('')}${match.count > 12 ? `<span class="fit-more">+${match.count - 12}</span>` : ''}</div>`
+      : '<p class="inspector-note">None yet. Cards need category data for this check, which the card catalog fills in.</p>'}` : ''}
+    ${sheet}
+    <div class="inspector-links">
+      ${intelLink(links.wiki, 'Wiki')}${intelLink(links.dokkaninfo, 'DokkanInfo')}${intelLink(links.dokkandb, 'DokkanDB')}${intelLink(links.dokkanfyi, 'DOKKAN.FYI')}
+    </div>
+    <button type="button" class="btn btn-quiet" id="build-for-event-action">Open the team board</button>
+  `;
+  contentPanel.querySelectorAll('[data-fit-card]').forEach((btn) => {
+    btn.addEventListener('click', () => openDetails(btn.getAttribute('data-fit-card')));
+  });
+  document.getElementById('build-for-event-action').addEventListener('click', () => setView('team'));
 }
 
 // --------------------------------------------------------------------------
@@ -1602,6 +1522,22 @@ function ensureBannerCountdownTicker() {
   }, 1000);
 }
 
+// Stand-in for missing banner artwork: the featured cards themselves, when they are known.
+function bannerPortraits(b) {
+  return (b.featuredUnits || []).slice(0, 5).map((u) => unitImg(u)).join('') || icon('banners');
+}
+
+function unitThumbUrl(u) {
+  const id = String(u.assetId || (/^[14]\d{5,7}$/.test(String(u.id || '')) ? String(u.id).slice(0, -1) + '0' : ''));
+  return u.imageURL || u.imageUrl || u.fallbackThumb || (id ? `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${id}_thumb/card_${id}_thumb.png` : '');
+}
+
+function unitImg(u) {
+  const src = unitThumbUrl(u);
+  if (!src) return '';
+  return `<img src="${escapeHtml(src)}" data-fallback-src="${escapeHtml(u.fallbackThumb || '')}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="var f=this.dataset.fallbackSrc;this.dataset.fallbackSrc='';if(f&&f!==this.src)this.src=f;else this.remove()">`;
+}
+
 function renderBannersView() {
   const intel = state.intelData || {};
   const banners = Array.isArray(intel.banners) ? intel.banners : [];
@@ -1616,7 +1552,9 @@ function renderBannersView() {
       const btnCat = Number(btn.getAttribute('data-banner-cat') || 1);
       const isSelected = btnCat === activeCat;
       btn.classList.toggle('active', isSelected);
-      btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      const count = btn.querySelector('.count');
+      if (count) count.textContent = String(getFilteredBanners(banners, { categoryId: btnCat, search: searchQuery, activeOnly }).length);
     });
   }
 
@@ -1626,15 +1564,7 @@ function renderBannersView() {
   }
 
   const activeSwitch = document.getElementById('banners-active-only');
-  if (activeSwitch) {
-    activeSwitch.classList.toggle('on', activeOnly);
-    activeSwitch.setAttribute('aria-checked', activeOnly ? 'true' : 'false');
-  }
-  const activeSwitchWrap = document.getElementById('banners-active-only-wrap');
-  if (activeSwitchWrap) {
-    activeSwitchWrap.classList.toggle('on', activeOnly);
-    activeSwitchWrap.setAttribute('aria-checked', activeOnly ? 'true' : 'false');
-  }
+  if (activeSwitch) activeSwitch.checked = activeOnly;
 
   const grid = document.getElementById('banners-cards-grid');
   const emptyState = document.getElementById('banners-empty-state');
@@ -1653,16 +1583,17 @@ function renderBannersView() {
 
   if (filtered.length === 0) {
     if (emptyState) emptyState.hidden = false;
-    if (emptyTitle) {
-      emptyTitle.textContent = banners.length === 0
-        ? 'No summons loaded yet'
-        : 'No summons match your current filter';
-    }
+    const none = banners.length === 0;
+    if (emptyTitle) emptyTitle.textContent = none ? 'No summons loaded yet' : 'Nothing here matches';
     if (emptyDesc) {
-      emptyDesc.textContent = banners.length === 0
-        ? 'Click "Sync Live Banners" below or "Update Intel" in the top bar to fetch live DokkanDB & Dokkan Wiki summons.'
-        : 'Try another category tab, clear the search bar, or toggle Active Only off to browse past summons.';
+      emptyDesc.textContent = none
+        ? 'Press Update to fetch the current banners from DokkanDB and Dokkan Wiki.'
+        : 'Pick another tab, clear the search, or include banners that have ended.';
     }
+    const showAll = document.getElementById('banners-show-all-btn');
+    if (showAll) showAll.hidden = none;
+    const refresh = document.getElementById('banners-empty-refresh-btn');
+    if (refresh) refresh.hidden = !none;
     return;
   }
 
@@ -1672,47 +1603,25 @@ function renderBannersView() {
 
   filtered.forEach((b) => {
     const cd = formatDdbCountdown(b.endAt, b.startAt);
-    const startParts = formatDdbDateParts(b.startAt);
     const endParts = formatDdbDateParts(b.endAt);
-    const card = document.createElement('article');
+    const card = document.createElement('button');
+    card.type = 'button';
     card.className = 'ddb-banner-card' + (cd.ended ? ' is-ended' : '');
-    card.setAttribute('tabindex', '0');
-    card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', `Open Summon Simulator for ${b.title}`);
-
     const primaryArt = b.imageUrl || b.fallbackImageUrl || '';
     const fallbackArt = b.fallbackImageUrl || '';
-    const coinHtml = b.coinImageUrl
-      ? `<img class="ddb-coin-icon" src="${escapeHtml(b.coinImageUrl)}" alt="${escapeHtml(b.coinType || 'Summon Coin')}" title="${escapeHtml(b.coinType || 'Summon Coin')}" referrerpolicy="no-referrer" loading="lazy" onerror="this.outerHTML='<span class=\\'ddb-footer-arrow\\'>→</span>'">`
-      : `<span class="ddb-footer-arrow" aria-hidden="true">→</span>`;
-
     card.innerHTML = `
-      <div class="ddb-banner-art-wrap ${primaryArt ? '' : 'art-failed'}">
-        ${primaryArt ? `<img src="${escapeHtml(primaryArt)}" data-fallback-src="${escapeHtml(fallbackArt)}" alt="${escapeHtml(b.title)}" referrerpolicy="no-referrer" loading="lazy">` : ''}
-        <div class="ddb-banner-art-fallback">
-          <div class="ddb-fallback-title">${escapeHtml(b.title)}</div>
-        </div>
-        <div class="ddb-banner-scrim"></div>
-        ${!cd.hideChip ? `<div class="ddb-countdown-chip ${cd.ended ? 'is-ended' : ''}" data-banner-countdown="${escapeHtml(b.endAt || '')}" data-banner-start="${escapeHtml(b.startAt || '')}">${escapeHtml(cd.text)}</div>` : ''}
-        <button type="button" class="ddb-sim-cta-btn">SUMMON SIMULATOR</button>
-      </div>
-      <div class="ddb-banner-body">
-        <h3 class="ddb-banner-title">${escapeHtml(b.title)}</h3>
-        <p class="ddb-banner-desc">${escapeHtml(b.description || `${(b.featuredRate * 100).toFixed(0)}% Featured SSR · ${b.coinType || 'Dokkan Summon'}`)}</p>
-      </div>
-      <div class="ddb-banner-footer">
-        <div class="ddb-date-col start">
-          <span class="ddb-date-lbl">START</span>
-          <span class="ddb-date-day">${escapeHtml(startParts.day)}</span>
-          ${startParts.time ? `<span class="ddb-date-time">${escapeHtml(startParts.time)}</span>` : ''}
-        </div>
-        <div class="ddb-coin-center">${coinHtml}</div>
-        <div class="ddb-date-col end">
-          <span class="ddb-date-lbl">END</span>
-          <span class="ddb-date-day">${escapeHtml(endParts.day)}</span>
-          ${endParts.time ? `<span class="ddb-date-time">${escapeHtml(endParts.time)}</span>` : ''}
-        </div>
-      </div>
+      <span class="ddb-banner-art-wrap ${primaryArt ? '' : 'art-failed'}">
+        ${primaryArt ? `<img src="${escapeHtml(primaryArt)}" data-fallback-src="${escapeHtml(fallbackArt)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ''}
+        <span class="ddb-banner-art-fallback">${bannerPortraits(b)}</span>
+      </span>
+      <span class="ddb-banner-body">
+        <b class="ddb-banner-title">${escapeHtml(b.title)}</b>
+        <span class="ddb-banner-desc">${escapeHtml(b.coinType || b.description || '')}</span>
+        <span class="ddb-banner-time tabular">
+          ${cd.hideChip ? `<span>${escapeHtml(cd.text)}</span>` : `<span class="ddb-countdown-chip ${cd.ended ? 'is-ended' : ''}" data-banner-countdown="${escapeHtml(b.endAt || '')}" data-banner-start="${escapeHtml(b.startAt || '')}">${escapeHtml(cd.text)}</span>`}
+          ${endParts.time ? `<span>until ${escapeHtml(endParts.day)}, ${escapeHtml(endParts.time)}</span>` : ''}
+        </span>
+      </span>
     `;
 
     const artWrap = card.querySelector('.ddb-banner-art-wrap');
@@ -1729,24 +1638,17 @@ function renderBannersView() {
       });
     }
 
-    const openHandler = (e) => {
-      if (e) e.stopPropagation();
-      openBannerSimulatorModal(b);
-    };
-    card.addEventListener('click', openHandler);
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        openHandler(e);
-      }
-    });
-    const ctaBtn = card.querySelector('.ddb-sim-cta-btn');
-    if (ctaBtn) ctaBtn.addEventListener('click', openHandler);
-
+    card.addEventListener('click', () => openBannerSimulatorModal(b));
     grid.appendChild(card);
   });
 
   ensureBannerCountdownTicker();
+}
+
+function bannerRatesText(banner) {
+  const pct = (n) => (Number(n || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
+  const text = `SSR ${pct((banner.featuredRate || 0) + (banner.unfeaturedRate || 0))}, of which featured ${pct(banner.featuredRate)}.`;
+  return banner.detailLoaded && banner.source !== 'wiki' ? text : text + ' Typical for this kind of banner, not confirmed for this one.';
 }
 
 function openBannerSimulatorModal(banner) {
@@ -1771,131 +1673,65 @@ function openBannerSimulatorModal(banner) {
   }
 
   const cd = formatDdbCountdown(banner.endAt, banner.startAt);
-  const featPct = ((banner.featuredRate || 0.05) * 100).toFixed(1).replace(/\.0$/, '');
-  const unfeatPct = ((banner.unfeaturedRate || 0.05) * 100).toFixed(1).replace(/\.0$/, '');
-  const totalSsrPct = (((banner.featuredRate || 0) + (banner.unfeaturedRate || 0)) * 100).toFixed(1).replace(/\.0$/, '');
   const singleCost = Number.isFinite(Number(banner.costPerSingle)) ? Number(banner.costPerSingle) : 5;
   const multiCost = Number.isFinite(Number(banner.costPerMulti)) ? Number(banner.costPerMulti) : 50;
   const multiCount = Number(banner.multiItemsCount) > 0 ? Number(banner.multiItemsCount) : 10;
   const links = banner.sourceLinks || clientBuildCrossSourceLinks(banner.title, banner.region || state.region, { kind: 'banner', wikiPage: banner.wikiPage });
 
+  const stoneBanner = !['friend', 'ticket'].includes(banner.summonType);
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = `
     <div class="summon-modal-box" role="dialog" aria-modal="true" aria-labelledby="summon-modal-title">
-      <div class="summon-modal-head">
-        <div class="summon-modal-head-info">
-          ${banner.imageUrl || banner.fallbackImageUrl ? `<img class="summon-modal-art-thumb" src="${escapeHtml(banner.imageUrl || banner.fallbackImageUrl)}" alt="${escapeHtml(banner.title)}" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
-          <div class="summon-modal-title-wrap">
-            <h2 id="summon-modal-title">${escapeHtml(banner.title)}</h2>
-            <div class="summon-modal-meta">
-              <span data-banner-countdown="${escapeHtml(banner.endAt || '')}" data-banner-start="${escapeHtml(banner.startAt || '')}">${escapeHtml(cd.text)}</span>
-              <span class="sep">·</span>
-              <span id="modal-rates-summary">${escapeHtml(`${featPct}% Featured · ${unfeatPct}% Unfeatured (${totalSsrPct}% SSR)`)}</span>
-              ${banner.coinType ? `<span class="sep">·</span><span>${banner.coinImageUrl ? `<img class="summon-modal-coin-inline" src="${escapeHtml(banner.coinImageUrl)}" alt="" referrerpolicy="no-referrer"> ` : ''}${escapeHtml(banner.coinType)}</span>` : ''}
-            </div>
-          </div>
+      <div class="modal-head">
+        <div>
+          <h2 id="summon-modal-title">${escapeHtml(banner.title)}</h2>
+          <p><span data-banner-countdown="${escapeHtml(banner.endAt || '')}" data-banner-start="${escapeHtml(banner.startAt || '')}">${escapeHtml(cd.text)}</span>${banner.coinType ? ' · ' + escapeHtml(banner.coinType) : ''}</p>
         </div>
-        <button type="button" class="icon-btn" id="summon-modal-close" aria-label="Close">×</button>
+        <button type="button" class="icon-btn" id="summon-modal-close" aria-label="Close">${icon('x')}</button>
       </div>
-
       <div class="summon-modal-body">
-        <div class="summon-modal-left">
-          ${banner.description ? `<div class="summon-modal-desc-box">${escapeHtml(banner.description)}</div>` : ''}
-          <div class="summon-modal-links">
-            ${links.dokkandb ? `<a class="summon-source-btn" href="${escapeHtml(links.dokkandb)}" target="_blank" rel="noopener noreferrer">DokkanDB ↗</a>` : ''}
-            ${links.dokkaninfo ? `<a class="summon-source-btn" href="${escapeHtml(links.dokkaninfo)}" target="_blank" rel="noopener noreferrer">DokkanInfo ↗</a>` : ''}
-            ${links.dokkanfyi ? `<a class="summon-source-btn" href="${escapeHtml(links.dokkanfyi)}" target="_blank" rel="noopener noreferrer">DOKKAN.FYI ↗</a>` : ''}
-            ${links.wiki ? `<a class="summon-source-btn" href="${escapeHtml(links.wiki)}" target="_blank" rel="noopener noreferrer">Wiki ↗</a>` : ''}
+        <section class="summon-sim-card">
+          <h3>Practice pulls</h3>
+          <p class="calc-sub">Uses the rates below. No stones are spent.</p>
+          <div class="sim-actions-row">
+            <button type="button" class="btn btn-primary sim-btn" id="sim-multi-btn">Pull ${multiCount} for ${multiCost} ${escapeHtml(currencyLabel)}</button>
+            <button type="button" class="btn btn-quiet sim-btn" id="sim-single-btn">Pull 1 for ${singleCost}</button>
+            ${stoneBanner ? '<button type="button" class="btn btn-quiet sim-btn" id="sim-ticket-btn">Free 10</button>' : ''}
           </div>
-          <div class="featured-units-section">
-            <div class="panel-title-row">
-              <div>
-                <span class="section-kicker">${banner.summonType === 'friend' ? 'FEATURED / TOP POOL' : 'FEATURED SSR POOL'}</span>
-                <h3>Featured characters</h3>
-              </div>
-              <div class="pool-actions">
-                <span class="tabular pool-count" id="featured-pool-count">Loading…</span>
-              </div>
+          <div class="sim-animation-stage" id="sim-stage" aria-live="polite">
+            <p class="sim-stage-default" id="sim-stage-placeholder">Your pulls land here.</p>
+            <div class="sim-stage-active" id="sim-stage-active" hidden>
+              <div class="sim-summon-tier" id="sim-tier-callout"></div>
+              <div class="sim-cards-grid" id="sim-pulled-grid"></div>
             </div>
+          </div>
+          <p class="sim-ledger-summary tabular"><b id="sim-pull-count">0</b> pulls, <b id="sim-ssr-count">0</b> SSR, <b id="sim-feat-count">0</b> featured, <b id="sim-stones-used">0 ${escapeHtml(currencyLabel)}</b> spent</p>
+          <div class="sim-save-row">
+            <button type="button" class="btn btn-quiet" id="sim-add-to-box-btn">Add featured pulls to my box</button>
+            <button type="button" class="text-btn" id="sim-reset-btn">Reset</button>
+            <button type="button" class="text-btn" id="sim-sound-toggle" aria-pressed="${state.simAudio !== false}">Sound ${state.simAudio !== false ? 'on' : 'off'}</button>
+          </div>
+        </section>
+        <div class="summon-modal-side">
+          ${stoneBanner ? `<section class="prob-calc-card">
+            <h3>Odds of one specific card</h3>
+            <div class="odds-line"><strong class="tabular" id="odds-target-val">0.0%</strong><span>with <b id="ds-budget-display">300 DS</b> <span id="ds-multis-display"></span></span></div>
+            <input type="range" id="ds-budget-slider" min="50" max="2500" step="50" value="300" aria-label="Dragon Stones to spend">
+            <dl class="odds-more tabular">
+              <div><dt>Any featured card</dt><dd id="odds-any-featured">0.0%</dd></div>
+              <div><dt>Average cost of that one card</dt><dd id="odds-expected-ds"></dd></div>
+            </dl>
+            <label class="checkbox-label"><input type="checkbox" id="calc-double-rates" ${banner.bannerType === 'double_rates' ? 'checked' : ''}> Double rates (10% featured)</label>
+            <label class="checkbox-label"><input type="checkbox" id="calc-step-up" ${banner.bannerType === 'stepup' ? 'checked' : ''}> Every fourth multi is free</label>
+          </section>` : ''}
+          <section class="featured-units-section">
+            <h3>Featured characters <span class="tabular pool-count" id="featured-pool-count"></span></h3>
+            <p class="calc-sub" id="modal-rates-summary">${escapeHtml(bannerRatesText(banner))}</p>
             <div class="featured-pool-grid" id="featured-pool-grid"></div>
-          </div>
-        </div>
-
-        <div class="summon-modal-right">
-          <div class="prob-calc-card">
-            <div class="panel-title-row">
-              <div>
-                <span class="section-kicker">PULL CHANCE CALCULATOR</span>
-                <h3>Target unit odds</h3>
-              </div>
-              <span class="badge-pill badge-math">Binomial GSSR Math</span>
-            </div>
-            <p class="calc-sub" id="calc-sub-text">Deterministic probability of pulling at least 1 copy of your target featured unit on this banner.</p>
-            <div class="calc-controls">
-              <div class="slider-row">
-                <label for="ds-budget-slider">Dragon Stones: <b id="ds-budget-display" class="highlight-ds">300 DS</b> <span id="ds-multis-display">(6 multi-summons)</span></label>
-                <input type="range" id="ds-budget-slider" min="50" max="2500" step="50" value="300">
-              </div>
-              <div class="calc-rate-row">
-                <label class="checkbox-label"><input type="checkbox" id="calc-double-rates" ${banner.bannerType === 'double_rates' ? 'checked' : ''}> <span>Carnival / Double Rates (10% Featured)</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="calc-step-up" ${banner.bannerType === 'stepup' ? 'checked' : ''}> <span>Discount / 3+1 Free Cycle</span></label>
-              </div>
-            </div>
-            <div class="odds-display-grid">
-              <div class="odds-box main-odds">
-                <span class="odds-lbl">CHANCE FOR TARGET</span>
-                <strong class="odds-val" id="odds-target-val">0.0%</strong>
-                <small id="odds-target-sub">at least 1 copy</small>
-              </div>
-              <div class="odds-box">
-                <span class="odds-lbl">ANY FEATURED SSR</span>
-                <strong class="odds-val" id="odds-any-featured">0.0%</strong>
-                <small>average pulls</small>
-              </div>
-              <div class="odds-box">
-                <span class="odds-lbl">EXPECTED STONES</span>
-                <strong class="odds-val" id="odds-expected-ds">~700 DS</strong>
-                <small>for ~63.2% 1-copy rate</small>
-              </div>
-            </div>
-          </div>
-
-          <div class="summon-sim-card">
-            <div class="panel-title-row">
-              <div>
-                <span class="section-kicker">PULL SIMULATOR</span>
-                <h3>Simulate summons</h3>
-              </div>
-              <div class="sim-audio-wrap">
-                <button type="button" class="btn btn-quiet btn-mini" id="sim-sound-toggle" title="Toggle audio chime">${state.simAudio !== false ? '🔊 Sound ON' : '🔇 Sound OFF'}</button>
-                <button type="button" class="btn btn-quiet btn-mini" id="sim-reset-btn">Reset</button>
-              </div>
-            </div>
-            <div class="sim-actions-row">
-              <button type="button" class="btn btn-primary sim-btn" id="sim-multi-btn"><span class="btn-glyph">✦</span> Multi ${multiCount}x (${multiCost} ${escapeHtml(currencyLabel)})</button>
-              <button type="button" class="btn btn-quiet sim-btn" id="sim-single-btn">Single (${singleCost} ${escapeHtml(currencyLabel)})</button>
-              ${banner.summonType === 'stone' ? `<button type="button" class="btn btn-quiet sim-btn" id="sim-ticket-btn">Free Ticket 10x</button>` : ''}
-            </div>
-            <div class="sim-animation-stage" id="sim-stage">
-              <div class="sim-stage-default" id="sim-stage-placeholder">
-                <span class="pod-glyph">🛸</span>
-                <p>Ready to summon on ${escapeHtml(banner.title)}. Launch a multi or single pull!</p>
-              </div>
-              <div class="sim-stage-active" id="sim-stage-active" hidden>
-                <div class="sim-summon-tier" id="sim-tier-callout"></div>
-                <div class="sim-cards-grid" id="sim-pulled-grid"></div>
-              </div>
-            </div>
-            <div class="sim-ledger-summary" id="sim-ledger-summary">
-              <div class="sim-stat"><span>${escapeHtml(currencyLabel.toUpperCase())} USED</span><b id="sim-stones-used">0 ${escapeHtml(currencyLabel)}</b></div>
-              <div class="sim-stat"><span>SUMMONS</span><b id="sim-pull-count">0</b></div>
-              <div class="sim-stat"><span>SSRs PULLED</span><b id="sim-ssr-count">0</b></div>
-              <div class="sim-stat"><span>FEATURED PULLED</span><b id="sim-feat-count">0</b></div>
-            </div>
-            <div class="sim-save-row">
-              <button type="button" class="btn btn-quiet" id="sim-add-to-box-btn">＋ Add pulled SSRs to Box</button>
-            </div>
+          </section>
+          <div class="inspector-links">
+            ${intelLink(links.dokkandb, 'DokkanDB')}${intelLink(links.dokkaninfo, 'DokkanInfo')}${intelLink(links.dokkanfyi, 'DOKKAN.FYI')}${intelLink(links.wiki, 'Wiki')}
           </div>
         </div>
       </div>
@@ -1936,8 +1772,9 @@ function openBannerSimulatorModal(banner) {
   if (simAudioBtn) {
     simAudioBtn.addEventListener('click', () => {
       state.simAudio = !state.simAudio;
-      simAudioBtn.textContent = state.simAudio ? '🔊 Sound ON' : '🔇 Sound OFF';
-      showToast(state.simAudio ? 'Summon chime audio enabled' : 'Summon audio muted', 'info');
+      simAudioBtn.textContent = 'Sound ' + (state.simAudio ? 'on' : 'off');
+      simAudioBtn.setAttribute('aria-pressed', String(state.simAudio));
+      save();
     });
   }
 
@@ -1950,122 +1787,72 @@ function openBannerSimulatorModal(banner) {
     hydrateBannerDetailClient(banner).then(() => {
       if (!document.body.contains(backdrop)) return;
       const ratesEl = backdrop.querySelector('#modal-rates-summary');
-      if (ratesEl) {
-        const fPct = ((banner.featuredRate || 0.05) * 100).toFixed(1).replace(/\.0$/, '');
-        const uPct = ((banner.unfeaturedRate || 0.05) * 100).toFixed(1).replace(/\.0$/, '');
-        const totPct = (((banner.featuredRate || 0) + (banner.unfeaturedRate || 0)) * 100).toFixed(1).replace(/\.0$/, '');
-        ratesEl.textContent = `${fPct}% Featured · ${uPct}% Unfeatured (${totPct}% SSR)`;
-      }
+      if (ratesEl) ratesEl.textContent = bannerRatesText(banner);
       renderModalFeaturedPool(banner);
       updateProbabilityCalculator();
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      banner.detailTried = true;
+      if (document.body.contains(backdrop)) renderModalFeaturedPool(banner);
+    });
   }
 }
 
-function renderModalFeaturedPool(activeBanner) {
+function renderModalFeaturedPool(banner) {
   const poolGrid = document.getElementById('featured-pool-grid');
   const poolCountEl = document.getElementById('featured-pool-count');
   if (!poolGrid) return;
-
-  poolGrid.innerHTML = '';
-  const hasReal = Array.isArray(activeBanner.featuredUnits) && activeBanner.featuredUnits.length > 0;
-  const units = hasReal
-    ? activeBanner.featuredUnits
-    : (activeBanner.detailLoaded || (!activeBanner.sourceId && !activeBanner.wikiPage) ? generateSampleFeaturedPool() : []);
-
-  if (!units.length && !activeBanner.detailLoaded) {
-    if (poolCountEl) poolCountEl.textContent = 'Syncing pool…';
-    poolGrid.innerHTML = '<div style="grid-column:1/-1;padding:24px;text-align:center;color:var(--muted);font-size:12.5px">Loading official banner units &amp; drop rates…</div>';
+  const units = banner.featuredUnits || [];
+  if (poolCountEl) poolCountEl.textContent = units.length ? String(units.length) : '';
+  if (!units.length) {
+    const loading = !banner.detailLoaded && !banner.detailTried && (banner.sourceId || banner.wikiPage);
+    poolGrid.innerHTML = `<p class="inspector-note">${loading ? 'Loading the featured cards…' : 'No source lists the featured cards for this banner, so practice pulls show them without names.'}</p>`;
     return;
   }
-
-  if (poolCountEl) poolCountEl.textContent = `${units.length} units`;
-  const fallbackUrl = escapeHtml(intelFallbackImg());
-
-  units.forEach((u) => {
-    const card = document.createElement('div');
-    card.className = 'featured-unit-card';
-    const aid = u.assetId || (u.id ? (String(u.id).length > 6 ? String(u.id).slice(0, -1) + '0' : String(u.id)) : '1027400');
-    const imgUrl = u.imageURL || u.imageUrl || u.fallbackThumb || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${aid}_thumb/card_${aid}_thumb.png`;
-    const unitFallback = u.fallbackThumb || fallbackUrl;
-
-    card.innerHTML = `
-      <div class="featured-unit-thumb">
-        <img src="${escapeHtml(imgUrl)}" data-fallback-src="${escapeHtml(unitFallback)}" alt="${escapeHtml(u.name)}" loading="lazy">
-      </div>
-      <span class="featured-unit-type">${escapeHtml(u.type || ('ID ' + (u.id || aid)))}</span>
-      <div class="featured-unit-title" title="${escapeHtml(u.title ? `${u.name} — ${u.title}` : u.name)}">${escapeHtml(u.name || 'Featured Character')}</div>
-      <button type="button" class="featured-unit-add-btn" data-unit-id="${escapeHtml(u.id || '')}">＋ Add to Box</button>
-    `;
-
-    const imgEl = card.querySelector('img');
-    if (imgEl) {
-      imgEl.addEventListener('error', function () {
-        const fb = imgEl.getAttribute('data-fallback-src');
-        if (fb && imgEl.src !== fb) {
-          imgEl.setAttribute('data-fallback-src', fallbackUrl);
-          imgEl.src = fb;
-        } else {
-          imgEl.onerror = null;
-          imgEl.src = fallbackUrl;
-        }
-      });
-    }
-
-    const addBtn = card.querySelector('.featured-unit-add-btn');
-    if (addBtn) {
-      addBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        addFeaturedUnitToBox(u);
-      });
-    }
-    poolGrid.appendChild(card);
+  poolGrid.innerHTML = units.map((u, i) => {
+    const owned = u.id && state.box.some((c) => String(c.id) === String(u.id));
+    return `<div class="featured-unit-card">
+      <span class="featured-unit-thumb">${unitImg(u)}</span>
+      <span class="featured-unit-title"><b>${escapeHtml(u.name || 'Unnamed card')}</b><small>${escapeHtml(u.type || '')}</small></span>
+      <button type="button" class="text-btn" data-pool-add="${i}">${owned ? 'Add a copy' : 'Add to box'}</button>
+    </div>`;
+  }).join('');
+  poolGrid.querySelectorAll('[data-pool-add]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      addUnitsToBox([units[Number(btn.getAttribute('data-pool-add'))]]);
+      renderModalFeaturedPool(banner);
+    });
   });
 }
 
-function generateSampleFeaturedPool() {
-  return [
-    { id: '1027401', assetId: '1027400', name: 'Super Saiyan God Goku', type: 'LR PHY' },
-    { id: '1022781', assetId: '1022780', name: 'Goku (Kaioken)', type: 'LR STR' },
-    { id: '1024351', assetId: '1024350', name: 'Super Saiyan Goku & Vegeta', type: 'LR INT' },
-    { id: '1019801', assetId: '1019800', name: 'Super Saiyan 4 Goku', type: 'LR AGL' },
-    { id: '1020471', assetId: '1020470', name: 'Piccolo (Power Awakening)', type: 'UR TEQ' },
-    { id: '1021931', assetId: '1021930', name: 'Ultimate Gohan', type: 'UR PHY' },
-    { id: '1023771', assetId: '1023770', name: 'Gamma 1', type: 'UR STR' }
-  ];
-}
 
-function addFeaturedUnitToBox(u) {
-  const cardId = String(u.id || `feat-${Date.now()}`);
-  if (!Array.isArray(state.box)) state.box = [];
-  if (state.box.some((c) => String(c.id) === cardId)) {
-    showToast(`${u.name} is already in your box!`, 'info');
+// Adds real cards only; one already owned gains a copy instead of a second entry.
+function addUnitsToBox(units) {
+  const real = units.filter((u) => u && /^\d+$/.test(String(u.id || '')));
+  if (!real.length) {
+    showToast('No featured card in that pull to add.', 'info');
     return;
   }
-  const typeStr = u.type && /^(AGL|TEQ|INT|STR|PHY)$/i.test(u.type.split(' ').pop()) ? u.type.split(' ').pop().toUpperCase() : 'AGL';
-  const rarityStr = u.type && /LR/i.test(u.type) ? 'LR' : 'UR';
-  const aid = u.assetId || (/^[14]\d{5,7}$/.test(cardId) ? cardId.slice(0, -1) + '0' : cardId);
-  const imgUrl = u.imageURL || u.imageUrl || u.fallbackThumb || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${aid}_thumb/card_${aid}_thumb.png`;
-  const rawCard = {
-    id: cardId,
-    name: u.name || 'Featured Character',
-    title: u.title || 'Featured Summon',
-    type: typeStr,
-    rarity: rarityStr,
-    level: 1,
-    maxLevel: rarityStr === 'LR' ? 150 : 120,
-    sa: 1,
-    maxSALevel: rarityStr === 'LR' ? 20 : 10,
-    targetSA: rarityStr === 'LR' ? 20 : 10,
-    imageURL: imgUrl,
-    fallbackThumb: u.fallbackThumb || '',
-    copies: 1
-  };
-  state.box.push(typeof typed === 'function' ? typed(rawCard) : rawCard);
-  if (typeof save === 'function') save();
-  if (typeof renderStats === 'function') renderStats();
-  if (typeof renderBox === 'function') renderBox();
-  showToast(`Added ${rawCard.name} to your Character Box!`, 'success');
+  withUndo(real.length === 1 ? `${real[0].name} added to your box.` : `${real.length} cards added to your box.`, () => {
+    real.forEach((u) => {
+      const owned = state.box.find((c) => String(c.id) === String(u.id));
+      if (owned) {
+        owned.copies = Number(owned.copies || 1) + 1;
+        return;
+      }
+      const lr = /\bLR\b/i.test(u.type || '') || u.rarity === 'LR';
+      state.box.push(typed({
+        id: String(u.id),
+        name: u.name,
+        title: u.title || '',
+        type: ((u.type || '').match(/\b(AGL|TEQ|INT|STR|PHY)\b/i) || [''])[0].toUpperCase(),
+        rarity: lr ? 'LR' : 'UR',
+        imageURL: unitThumbUrl(u),
+        fallbackThumb: u.fallbackThumb || ''
+      }));
+    });
+    enrichBoxFromCatalog();
+  });
+  renderBox();
 }
 
 // --------------------------------------------------------------------------
@@ -2126,8 +1913,9 @@ function updateProbabilityCalculator() {
 // --------------------------------------------------------------------------
 
 function launchSimSummon(type = 'multi') {
-  const banner = state.selectedBanner || { featuredUnits: generateSampleFeaturedPool() };
-  const featured = banner.featuredUnits && banner.featuredUnits.length ? banner.featuredUnits : generateSampleFeaturedPool();
+  const banner = state.selectedBanner;
+  if (!banner) return;
+  const featured = banner.featuredUnits || [];
   const count = type === 'single' ? 1 : (Number(banner.multiItemsCount) > 0 ? Number(banner.multiItemsCount) : 10);
   const singleCost = Number.isFinite(Number(banner.costPerSingle)) ? Number(banner.costPerSingle) : 5;
   const multiCost = Number.isFinite(Number(banner.costPerMulti)) ? Number(banner.costPerMulti) : 50;
@@ -2152,54 +1940,36 @@ function launchSimSummon(type = 'multi') {
     let card = null;
 
     if (isSlot10 || roll < totalSsrRate) {
-      if ((isSlot10 ? Math.random() < gssrFeatRate : roll < featRate) && featured.length) {
-        const chosen = featured[Math.floor(Math.random() * featured.length)];
-        const cid = String(chosen.id || '');
-        const aid = chosen.assetId || (/^[14]\d{5,7}$/.test(cid) ? cid.slice(0, -1) + '0' : '1027400');
-        card = {
-          id: cid || ('feat-' + aid),
-          name: chosen.name,
-          rarity: (chosen.type && /LR/i.test(chosen.type)) || /LR/i.test(chosen.name || '') ? 'LR' : 'SSR',
-          isFeatured: true,
-          type: chosen.type || 'UR AGL',
-          assetId: aid,
-          imageURL: chosen.imageURL || chosen.imageUrl || chosen.fallbackThumb || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${aid}_thumb/card_${aid}_thumb.png`,
-          fallbackThumb: chosen.fallbackThumb || ''
-        };
+      if (isSlot10 ? Math.random() < gssrFeatRate : roll < featRate) {
+        const chosen = featured.length ? featured[Math.floor(Math.random() * featured.length)] : { name: 'Featured SSR', type: '' };
+        const isLr = /\bLR\b/i.test(chosen.type || '') || chosen.rarity === 'LR';
+        card = Object.assign({}, chosen, { rarity: isLr ? 'LR' : 'SSR', isFeatured: true });
         gotFeatured = true;
-        if (card.rarity === 'LR') gotLr = true;
+        if (isLr) gotLr = true;
       } else {
-        card = {
-          id: '1004381',
-          name: 'General Pool SSR',
-          rarity: 'SSR',
-          isFeatured: false,
-          type: 'SSR INT',
-          assetId: '1004380',
-          imageURL: 'https://cdn.dokkan.fyi/assets/en/character/thumb/card_1004380_thumb/card_1004380_thumb.png'
-        };
+        card = { name: 'Other SSR', rarity: 'SSR', isFeatured: false };
       }
       state.summonSession.ssrs++;
       if (card.isFeatured) state.summonSession.featured++;
     } else if (roll < srCutoff) {
-      card = { name: 'SR Warrior', rarity: 'SR', isFeatured: false, type: 'SR TEQ', assetId: '1001400', imageURL: 'https://cdn.dokkan.fyi/assets/en/character/thumb/card_1001400_thumb/card_1001400_thumb.png' };
+      card = { name: 'SR card', rarity: 'SR', isFeatured: false };
     } else {
-      card = { name: 'Rare Fighter', rarity: 'R', isFeatured: false, type: 'R STR', assetId: '1000010', imageURL: 'https://cdn.dokkan.fyi/assets/en/character/thumb/card_1000010_thumb/card_1000010_thumb.png' };
+      card = { name: 'R card', rarity: 'R', isFeatured: false };
     }
     pulled.push(card);
   }
 
   let tier = 'standard';
-  let tierText = 'Space Pods · Standard Animation';
+  let tierText = 'No SSR this time.';
   if (gotLr) {
     tier = 'vegito';
-    tierText = '✦ VEGITO BLUE! Guaranteed LR Summon Animation! ✦';
+    tierText = 'VEGITO BLUE! Guaranteed LR';
   } else if (gotFeatured) {
     tier = 'god';
-    tierText = '★ Super Saiyan God! Featured SSR! ★';
+    tierText = 'Super Saiyan God! Featured SSR!';
   } else if (pulled.some((p) => p.rarity === 'SSR')) {
     tier = 'ssj3';
-    tierText = '⚡ Super Saiyan 3! SSR Confirmed! ⚡';
+    tierText = 'Super Saiyan 3! SSR confirmed';
   }
 
   playSummonChime(tier);
@@ -2222,37 +1992,11 @@ function renderSimStage(cards, tier, tierText) {
   }
 
   if (grid) {
-    grid.innerHTML = '';
-    const fallbackUrl = escapeHtml(intelFallbackImg());
-    cards.forEach((c) => {
-      const cardEl = document.createElement('div');
-      const isLr = c.rarity === 'LR';
-      const isSsr = c.rarity === 'SSR';
-      cardEl.className = `sim-pulled-card ${isLr ? 'rarity-lr' : isSsr ? 'rarity-ssr' : ''}`;
-      const imgUrl = c.imageURL || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${c.assetId}_thumb/card_${c.assetId}_thumb.png`;
-
-      cardEl.innerHTML = `
-        <div class="sim-pulled-thumb">
-          <img src="${escapeHtml(imgUrl)}" data-fallback-src="${escapeHtml(c.fallbackThumb || fallbackUrl)}" alt="${escapeHtml(c.name)}" loading="lazy">
-        </div>
-        <div class="sim-card-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</div>
-        <div class="sim-card-rarity" style="color:${isLr ? '#ffd86b' : isSsr ? '#ffb948' : '#8fa0be'}">${escapeHtml(c.rarity)}</div>
-      `;
-      const imgEl = cardEl.querySelector('img');
-      if (imgEl) {
-        imgEl.addEventListener('error', function () {
-          const fb = imgEl.getAttribute('data-fallback-src');
-          if (fb && imgEl.src !== fb) {
-            imgEl.setAttribute('data-fallback-src', fallbackUrl);
-            imgEl.src = fb;
-          } else {
-            imgEl.onerror = null;
-            imgEl.src = fallbackUrl;
-          }
-        });
-      }
-      grid.appendChild(cardEl);
-    });
+    grid.innerHTML = cards.map((c) => `
+      <div class="sim-pulled-card rarity-${c.rarity.toLowerCase()}${c.isFeatured ? ' is-featured' : ''}" title="${escapeHtml(c.name)}">
+        <span class="sim-pulled-thumb">${unitImg(c) || escapeHtml(c.rarity)}</span>
+        <span class="sim-card-name">${escapeHtml(c.name)}</span>
+      </div>`).join('');
   }
 
   state.summonSession.lastPulled = cards;
@@ -2280,126 +2024,49 @@ function resetSimSummon() {
   if (placeholder) placeholder.hidden = false;
   if (activeStage) activeStage.hidden = true;
   updateSummonSimulatorSummary();
-  showToast('Summon simulator session reset.', 'info');
 }
 
 function addPulledSsrsToBox() {
-  const cards = state.summonSession.lastPulled || [];
-  const ssrs = cards.filter((c) => c.rarity === 'SSR' || c.rarity === 'LR');
-  if (!ssrs.length) {
-    showToast('No SSRs or LRs in your last summon to add.', 'info');
-    return;
-  }
-  if (!Array.isArray(state.box)) state.box = [];
-  let addedCount = 0;
-  ssrs.forEach((c) => {
-    const cardId = String(c.id || `pulled-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
-    const typeStr = c.type && /^(AGL|TEQ|INT|STR|PHY)$/i.test(c.type.split(' ').pop()) ? c.type.split(' ').pop().toUpperCase() : 'AGL';
-    const rawCard = {
-      id: cardId,
-      name: c.name,
-      title: c.isFeatured ? 'Featured Pull' : 'Summon Simulator Pull',
-      type: typeStr,
-      rarity: c.rarity,
-      level: 1,
-      maxLevel: c.rarity === 'LR' ? 150 : 120,
-      sa: 1,
-      maxSALevel: c.rarity === 'LR' ? 20 : 10,
-      targetSA: c.rarity === 'LR' ? 20 : 10,
-      imageURL: c.imageURL || c.fallbackThumb || `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${c.assetId}_thumb/card_${c.assetId}_thumb.png`,
-      fallbackThumb: c.fallbackThumb || '',
-      copies: 1
-    };
-    state.box.push(typeof typed === 'function' ? typed(rawCard) : rawCard);
-    addedCount++;
-  });
-  if (typeof save === 'function') save();
-  if (typeof renderStats === 'function') renderStats();
-  if (typeof renderBox === 'function') renderBox();
-  showToast(`Added ${addedCount} pulled unit(s) straight to your Character Box!`, 'success');
+  addUnitsToBox((state.summonSession.lastPulled || []).filter((c) => c.isFeatured));
+  if (state.selectedBanner) renderModalFeaturedPool(state.selectedBanner);
 }
 
 // --------------------------------------------------------------------------
 // NEWS & SCHEDULE VIEW
 // --------------------------------------------------------------------------
 
+const NEWS_KINDS = { maintenance: 'Maintenance', ddl: 'Release', celebration: 'Celebration', news: 'News' };
+
 function renderNewsView() {
   const intel = state.intelData || {};
   const schedule = Array.isArray(intel.schedule) ? intel.schedule : [];
   const news = Array.isArray(intel.news) ? intel.news : [];
-  const activeRegionLabel = (state.region || 'global').toUpperCase();
+  const row = (item, when, body) => `
+    <article class="news-card-item">
+      <div class="news-when tabular"><b>${escapeHtml(when)}</b><span>${escapeHtml(NEWS_KINDS[item.kind] || 'News')}</span></div>
+      <div><h3 class="news-card-title">${escapeHtml(item.title)}</h3>${body ? `<p class="news-card-body">${escapeHtml(body)}</p>` : ''}</div>
+      ${intelLink(item.sourceUrl, item.sourceName || 'Source')}
+    </article>`;
+  const nothing = (text) => `<p class="inspector-note">${text}</p>`;
 
   const scheduleGrid = document.getElementById('schedule-cards-grid');
   if (scheduleGrid) {
-    scheduleGrid.innerHTML = '';
-    const items = schedule.length ? schedule : generateSampleSchedule();
-    items.forEach((item) => {
-      const card = document.createElement('div');
-      card.className = 'schedule-card';
-      const timerLabel = item.timer || (item.endsAt
-        ? formatIntelCountdown(item.endsAt, 'Active')
-        : item.startsAt
-          ? 'Drops ' + formatIntelCountdown(item.startsAt, 'Soon')
-          : 'Campaign');
-      const isActive = item.active || /active|now|left/i.test(timerLabel);
-
-      card.innerHTML = `
-        <div class="schedule-top">
-          <span class="schedule-timer ${isActive ? 'active-now' : ''}">${escapeHtml(timerLabel)}</span>
-          <span class="badge-pill">${escapeHtml((item.region || activeRegionLabel).toUpperCase())}</span>
-        </div>
-        <h3 class="schedule-title">${escapeHtml(item.title)}</h3>
-        <p class="schedule-sub">${escapeHtml(item.description || item.sourceName || 'Campaign event and upcoming release schedule.')}</p>
-        ${item.sourceUrl ? `<a href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer" style="margin-top:8px;font-size:11.5px;color:#63a8ff;text-decoration:none">Open source ↗</a>` : ''}
-      `;
-      scheduleGrid.appendChild(card);
-    });
+    scheduleGrid.innerHTML = schedule.map((item) => {
+      const starts = item.startsAt ? new Date(item.startsAt) : null;
+      const when = starts && starts.getTime() > Date.now()
+        ? starts.toLocaleDateString([], { day: 'numeric', month: 'short' })
+        : item.endsAt ? formatIntelCountdown(item.endsAt, 'On now') : starts ? 'Out now' : 'On now';
+      return row(item, when, item.description || '');
+    }).join('') || nothing(intel.lastUpdated ? 'Nothing is scheduled right now.' : 'Press Update to load campaigns and release dates.');
   }
-
   const newsFeed = document.getElementById('news-feed-list');
   if (newsFeed) {
-    newsFeed.innerHTML = '';
-    const newsItems = news.length ? news : generateSampleNews();
-    newsItems.forEach((n) => {
-      const card = document.createElement('div');
-      card.className = 'news-card-item';
-      const tag = (n.tag || n.kind || 'UPDATE').toUpperCase();
-      const dateStr = n.date || (n.publishedAt ? new Date(n.publishedAt).toLocaleDateString() : (n.sourceName || 'Recent'));
-      card.innerHTML = `
-        <div class="news-header-line">
-          <span class="news-tag">${escapeHtml(tag)}</span>
-          <span class="news-date">${escapeHtml(dateStr)}</span>
-        </div>
-        <h3 class="news-card-title">${escapeHtml(n.title)}</h3>
-        <p class="news-card-body">${escapeHtml(n.body || n.summary || n.description || 'Official game maintenance and data download announcement.')}</p>
-        ${n.sourceUrl ? `<a href="${escapeHtml(n.sourceUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;font-size:11.5px;color:#ffd86b;text-decoration:none">Read announcement ↗</a>` : ''}
-      `;
-      newsFeed.appendChild(card);
-    });
-  }
-
-  const sourceBadge = document.getElementById('sync-active-source-badge');
-  const timeBadge = document.getElementById('sync-last-time-badge');
-  const oracleBadge = document.getElementById('sync-oracle-status-badge');
-
-  if (sourceBadge) sourceBadge.textContent = intel.source && intel.source !== 'offline-empty' ? intel.source : 'Web Fallback Ready';
-  if (timeBadge) timeBadge.textContent = intel.lastUpdated ? new Date(intel.lastUpdated).toLocaleTimeString() : 'Not synced yet';
-  if (oracleBadge) {
-    oracleBadge.textContent = state.oracleFeedUrl ? 'Configured (' + state.oracleFeedUrl.replace(/^https?:\/\//, '').split(':')[0] + ')' : 'Not configured (using Web)';
+    newsFeed.innerHTML = news.map((n) => row(n, n.date || (n.publishedAt ? new Date(n.publishedAt).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Recent'), n.body || n.summary || n.description || '')).join('')
+      || nothing(intel.lastUpdated ? 'No announcements came back. They need the Windows app or a feed server; DOKKAN.FYI does not answer browsers directly.' : 'Press Update to load announcements.');
   }
 }
 
-function generateSampleSchedule() {
-  return [
-    { title: 'Click "Update Intel" to scan live campaigns', timer: 'Ready', description: 'Fetches live campaign end timers, upcoming banners, and new card DDL schedule from Oracle Cloud or Web.' }
-  ];
-}
 
-function generateSampleNews() {
-  return [
-    { title: 'Live Bulletin Ready', tag: 'SYNC', date: 'Click Update Intel', body: 'Press "Update Intel" in the topbar or "Refresh news" above to load the latest announcements and data downloads.' }
-  ];
-}
 
 // --------------------------------------------------------------------------
 // ORACLE CLOUD & WEB SYNC CONFIGURATION MODAL
@@ -2413,43 +2080,27 @@ function openOracleConfigModal() {
   const currentToken = state.oracleFeedToken || '';
   const currentSource = state.intelSyncSource || 'auto';
 
+  const option = (value, label) => `<option value="${value}" ${currentSource === value ? 'selected' : ''}>${label}</option>`;
   const modal = document.createElement('div');
   modal.className = 'modal-backdrop';
   modal.innerHTML = `
-    <div class="oracle-modal-box" role="dialog" aria-labelledby="oracle-modal-title">
-      <div class="oracle-modal-head">
-        <h2 id="oracle-modal-title">☁ Oracle Cloud &amp; Web Sync</h2>
-        <button type="button" class="icon-btn" id="oracle-modal-close" aria-label="Close">×</button>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="oracle-modal-title">
+      <div class="modal-head">
+        <div><h2 id="oracle-modal-title">Update settings</h2><p>Update works without changing anything here.</p></div>
+        <button type="button" class="icon-btn" id="oracle-modal-close" aria-label="Close">${icon('x')}</button>
       </div>
-      <p style="font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px">
-        Configure your self-hosted Oracle Cloud Compute instance for live Dokkan web scans, or use the instant Web Fallback.
-      </p>
-
-      <div class="oracle-field-group">
-        <label for="oracle-server-url">ORACLE CLOUD FEED SERVER URL</label>
-        <input type="url" id="oracle-server-url" placeholder="http://129.153.xx.xx:43880" value="${escapeHtml(currentUrl)}">
-        <div class="oracle-help-text">Leave blank if you prefer updating directly via the built-in Web Fallback.</div>
-      </div>
-
-      <div class="oracle-field-group">
-        <label for="oracle-server-token">API SECURITY TOKEN (OPTIONAL)</label>
-        <input type="password" id="oracle-server-token" placeholder="Optional pre-shared secret token" value="${escapeHtml(currentToken)}">
-      </div>
-
-      <div class="oracle-field-group">
-        <label for="oracle-sync-mode">PREFERRED UPDATE SOURCE</label>
-        <select id="oracle-sync-mode">
-          <option value="auto" ${currentSource === 'auto' ? 'selected' : ''}>Auto (Oracle Cloud with Web Fallback)</option>
-          <option value="web" ${currentSource === 'web' ? 'selected' : ''}>Web Fallback Only (Direct / Web Proxy / Wiki API)</option>
-          <option value="oracle" ${currentSource === 'oracle' ? 'selected' : ''}>Oracle Cloud Server Only</option>
-        </select>
-      </div>
-
-      <div id="oracle-ping-container"></div>
-
-      <div class="oracle-modal-actions">
-        <button type="button" class="btn btn-quiet" id="oracle-test-btn">Test connection</button>
-        <button type="button" class="btn btn-primary" id="oracle-save-btn">Save &amp; Sync Now</button>
+      <div class="modal-content">
+        <label class="edit-field"><span>Where to get updates</span>
+          <select id="oracle-sync-mode">${option('auto', 'My feed server first, then the web')}${option('web', 'The web only')}${option('oracle', 'My feed server only')}</select></label>
+        <label class="edit-field"><span>Feed server address (optional)</span>
+          <input type="url" id="oracle-server-url" placeholder="http://129.153.xx.xx:43880" value="${escapeHtml(currentUrl)}"></label>
+        <label class="edit-field"><span>Access token (optional)</span>
+          <input type="password" id="oracle-server-token" autocomplete="off" value="${escapeHtml(currentToken)}"></label>
+        <div id="oracle-ping-container" role="status"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-quiet" id="oracle-test-btn">Test the server</button>
+          <button type="button" class="btn btn-primary" id="oracle-save-btn">Save and update</button>
+        </div>
       </div>
     </div>
   `;
@@ -2472,22 +2123,22 @@ function openOracleConfigModal() {
   testBtn.addEventListener('click', async () => {
     const url = modal.querySelector('#oracle-server-url').value.trim();
     if (!url) {
-      pingContainer.innerHTML = '<div class="oracle-ping-result success">✓ Web Fallback is always active and ready.</div>';
+      pingContainer.innerHTML = '<p class="oracle-ping-result">Enter an address first.</p>';
       return;
     }
-    pingContainer.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:8px">Pinging server…</div>';
+    pingContainer.innerHTML = '<p class="oracle-ping-result">Checking…</p>';
     try {
       const start = performance.now();
       const testUrl = `${url.replace(/\/+$/, '')}/api/intel/health`;
       const res = await createTimeoutFetch(testUrl, {}, 4000);
       const elapsed = Math.round(performance.now() - start);
       if (res.ok) {
-        pingContainer.innerHTML = `<div class="oracle-ping-result success">✓ Online (${elapsed}ms) — Oracle Feed server reachable!</div>`;
+        pingContainer.innerHTML = `<p class="oracle-ping-result success">The server answered in ${elapsed} ms.</p>`;
       } else {
-        pingContainer.innerHTML = `<div class="oracle-ping-result fail">⚠ Server replied with HTTP ${res.status}. Check firewall/port.</div>`;
+        pingContainer.innerHTML = `<p class="oracle-ping-result fail">The server answered with error ${res.status}.</p>`;
       }
     } catch (e) {
-      pingContainer.innerHTML = `<div class="oracle-ping-result fail">✕ Connection timed out. Make sure port 43880 is open in Oracle Cloud ingress rules.</div>`;
+      pingContainer.innerHTML = '<p class="oracle-ping-result fail">No answer. Check the address, and that port 43880 is open on the server.</p>';
     }
   });
 
@@ -2502,7 +2153,6 @@ function openOracleConfigModal() {
     if (typeof save === 'function') save();
 
     close();
-    showToast('Saved sync configuration. Checking for live updates…', 'info');
     await syncLiveIntel({ force: true, silent: false });
   });
 }
@@ -2518,17 +2168,20 @@ function wireLiveIntelEvents() {
   };
 
   bindClick('intel-update-btn', function () { syncLiveIntel({ force: true }); });
-  bindClick('region-switch', toggleRegion);
   bindClick('oracle-config-open', openOracleConfigModal);
-  bindClick('sync-open-config-btn', openOracleConfigModal);
+  document.querySelectorAll('[data-region]').forEach((btn) => {
+    btn.addEventListener('click', () => setRegion(btn.getAttribute('data-region')));
+  });
 
   const eventsCatPills = document.getElementById('events-category-pills');
   if (eventsCatPills) {
     eventsCatPills.addEventListener('click', (e) => {
       const chip = e.target.closest('.filter-chip');
       if (!chip) return;
-      eventsCatPills.querySelectorAll('.filter-chip').forEach((c) => c.classList.remove('active'));
-      chip.classList.add('active');
+      eventsCatPills.querySelectorAll('.filter-chip').forEach((c) => {
+        c.classList.toggle('active', c === chip);
+        c.setAttribute('aria-pressed', String(c === chip));
+      });
       currentEventCategory = chip.getAttribute('data-event-cat') || 'all';
       renderEventsView();
     });
@@ -2542,11 +2195,8 @@ function wireLiveIntelEvents() {
     });
   }
 
-  bindClick('events-force-refresh', function () { syncLiveIntel({ force: true }); });
   bindClick('events-empty-trigger', function () { syncLiveIntel({ force: true }); });
-  bindClick('banners-force-refresh', function () { syncLiveIntel({ force: true }); });
   bindClick('banners-empty-refresh-btn', function () { syncLiveIntel({ force: true }); });
-  bindClick('news-force-refresh', function () { syncLiveIntel({ force: true }); });
 
   const bannersCatTabs = document.getElementById('banners-category-tabs');
   if (bannersCatTabs) {
@@ -2566,32 +2216,11 @@ function wireLiveIntelEvents() {
     });
   }
 
-  const toggleActiveOnly = function (e) {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    state.bannerActiveOnly = !(state.bannerActiveOnly !== false);
-    renderBannersView();
-  };
-
-  const activeOnlyWrap = document.getElementById('banners-active-only-wrap');
-  const bannersActiveSwitch = document.getElementById('banners-active-only');
-
-  if (activeOnlyWrap) {
-    activeOnlyWrap.addEventListener('click', toggleActiveOnly);
-    activeOnlyWrap.addEventListener('keydown', (e) => {
-      if (e.key === ' ' || e.key === 'Enter') {
-        toggleActiveOnly(e);
-      }
-    });
-  } else if (bannersActiveSwitch) {
-    bannersActiveSwitch.addEventListener('click', toggleActiveOnly);
-  }
-  if (bannersActiveSwitch && activeOnlyWrap) {
-    bannersActiveSwitch.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleActiveOnly(e);
+  const activeOnly = document.getElementById('banners-active-only');
+  if (activeOnly) {
+    activeOnly.addEventListener('change', () => {
+      state.bannerActiveOnly = activeOnly.checked;
+      renderBannersView();
     });
   }
 

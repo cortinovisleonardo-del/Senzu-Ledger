@@ -1,5 +1,4 @@
 var detailTab = 'overview';
-var modalFlipTimer = null;
 var activeBridgePairKey = null;
 var swapSourceSlot = null;
 
@@ -15,41 +14,34 @@ function removeCompatPopover() {
   if (pop) pop.remove();
 }
 
-function showModal(title, kicker, bodyHtml, wide) {
+function showModal(title, sub, bodyHtml, wide) {
   var root = $('#modal-root');
   if (!root) return;
-  if (modalFlipTimer) { clearTimeout(modalFlipTimer); modalFlipTimer = null; }
   removeCompatPopover();
-  root.innerHTML = '<div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title-heading">' +
-    '<div class="modal-flip-stage">' +
-      '<div class="modal' + (wide ? ' wide' : '') + '">' +
-        '<div class="modal-head">' +
-          '<div><span class="section-kicker">' + esc(kicker || '') + '</span><h2 id="modal-title-heading">' + esc(title || '') + '</h2></div>' +
-          '<button type="button" class="modal-close" data-close aria-label="Close">×</button>' +
-        '</div>' +
-        '<div class="modal-content">' + (bodyHtml || '') + '</div>' +
+  root.innerHTML = '<div class="modal-backdrop">' +
+    '<div class="modal' + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="modal-title-heading">' +
+      '<div class="modal-head">' +
+        '<div><h2 id="modal-title-heading">' + esc(title || '') + '</h2>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div>' +
+        '<button type="button" class="icon-btn modal-close" data-close aria-label="Close">' + icon('x') + '</button>' +
       '</div>' +
+      '<div class="modal-content">' + (bodyHtml || '') + '</div>' +
     '</div>' +
   '</div>';
 
   var backdrop = $('.modal-backdrop', root);
-  if (backdrop) {
-    backdrop.addEventListener('click', function (e) {
-      if (e.target === backdrop) closeModal();
-    });
-  }
+  backdrop.addEventListener('mousedown', function (e) {
+    if (e.target === backdrop) closeModal();
+  });
   $$('[data-close]', root).forEach(function (btn) {
     btn.onclick = closeModal;
   });
 }
 
 function closeModal() {
-  if (modalFlipTimer) { clearTimeout(modalFlipTimer); modalFlipTimer = null; }
   removeCompatPopover();
   if (typeof stopLiveScan === 'function') stopLiveScan(false);
   if (typeof stopFYIScan === 'function') stopFYIScan();
-  var tv = document.getElementById('tv-preview-overlay');
-  if (tv) tv.remove();
+  closeTvPreview();
   var root = $('#modal-root');
   if (root) root.innerHTML = '';
 }
@@ -64,6 +56,10 @@ function fieldInput(label, key, val, type, min, max) {
 
 function fieldSelect(label, key, val, options) {
   var cur = String(val == null ? '' : val);
+  // An imported value outside the list must stay selected, or saving the form would overwrite it.
+  if (cur && !(options || []).some(function (opt) { return String(opt[0]) === cur; })) {
+    options = [[cur, key === 'potential' ? cur + '%' : cur]].concat(options || []);
+  }
   return '<label class="edit-field"><span>' + esc(label) + '</span>' +
     '<select data-edit="' + esc(key) + '">' +
     (options || []).map(function (opt) {
@@ -113,7 +109,7 @@ function saveDetail(root) {
   renderTeam();
   if (activeView === 'training' && typeof renderTraining === 'function') renderTraining();
   renderDetails();
-  toast('Card progress saved.', 'ok');
+  toast(c.name + ' saved.', 'ok');
 }
 
 var TV_CLIP_STORAGE = 'senzu-tv-clips-v1';
@@ -186,10 +182,13 @@ function resolveCardAnimationUrl(c, animType, matched) {
   return { url: '', isCustom: false };
 }
 
+// Set while the animation preview is open; stops its timer and hands focus back.
+var closeTvPreview = function () {};
+
 function openTvPreview(c, animType, animLabel) {
   if (!c) return;
-  var existing = document.getElementById('tv-preview-overlay');
-  if (existing) existing.remove();
+  closeTvPreview();
+  var opener = document.activeElement;
 
   var labelLower = String(animLabel || animType || '').toLowerCase();
   var anims = Array.isArray(c.animations) ? c.animations : [];
@@ -213,7 +212,7 @@ function openTvPreview(c, animType, animLabel) {
     finish: c.finishSkill || '',
     domain: c.domainSkill || '',
     revival: c.revivalSkill || '',
-    ko: 'Triggers exclusive victory cinematic frame when landing the finishing blow.'
+    ko: 'Plays a special victory screen when this card lands the finishing blow.'
   };
   var excerpt = excerptMap[animType] || '';
   var aid = typeof cardAssetId === 'function' ? cardAssetId(c.id) : String(c.id || '');
@@ -238,15 +237,6 @@ function openTvPreview(c, animType, animLabel) {
   var stageTotalSeconds = 11;
   var stageSpeed = 1;
   var stageTimerInterval = null;
-
-  var getSkillHeaderTitle = function () {
-    if (animType === 'intro') return 'PASSIVE SKILL ANIMATION';
-    if (animType === 'ultra') return 'ULTRA SUPER ATTACK ANIMATION';
-    if (animType === 'super' || animType === 'unit') return 'SUPER ATTACK ANIMATION';
-    if (animType === 'active') return 'ACTIVE SKILL ANIMATION';
-    if (animType === 'standby' || animType === 'finish') return 'STANDBY SKILL ANIMATION';
-    return String(animLabel || 'DOKKAN BATTLE ANIMATION').toUpperCase();
-  };
 
   var buildScreenMarkup = function () {
     resolvedAnim = resolveCardAnimationUrl(c, animType, matched);
@@ -288,24 +278,14 @@ function openTvPreview(c, animType, animLabel) {
         (charImg ? '<img id="tv-anim-artwork" class="tv-stage-art" src="' + esc(charImg) + '"' + (c.imageURL ? ' data-fallback-url="' + esc(c.imageURL) + '"' : '') + ' alt="' + esc(c.name) + '" referrerpolicy="no-referrer" onerror="window.senzuDossierFallback&&window.senzuDossierFallback(this,\'' + esc(aid) + '\')">' : '') +
         (cutinImg ? '<img id="tv-anim-cutin" class="tv-stage-cutin" src="' + esc(cutinImg) + '" alt="" referrerpolicy="no-referrer" onerror="this.remove()">' : '') +
         '<div class="tv-stage-flash"></div>' +
-        '<div class="tv-watermark">SENZU · DOKKAN STAGE</div>' +
-        '<div class="tv-stage-header-title">' + esc(getSkillHeaderTitle()) + '</div>' +
         '<div class="tv-stage-scrim">' +
-          '<div class="tv-stage-toprow">' +
-            '<span class="tv-stage-badge" id="tv-stage-badge">● DOKKAN IN-GAME ANIMATION</span>' +
-            '<div class="tv-quick-links">' +
-              '<a class="tv-chip-link" href="' + esc(ytSearchLink) + '" target="_blank" rel="noopener noreferrer" title="Watch gameplay video on YouTube">▶ YouTube ↗</a>' +
-              (fyiLink ? '<a class="tv-chip-link tv-chip-fyi" href="' + esc(fyiLink) + '" target="_blank" rel="noopener noreferrer" title="View interactive player on DOKKAN.FYI">🌐 FYI ↗</a>' : '') +
-            '</div>' +
-          '</div>' +
-          '<b>' + esc(c.name) + ' — ' + esc(animLabel) + '</b>' +
-          '<span>' + esc(excerpt || 'High-fidelity cinematic battle animations synthesized directly from game assets.') + '</span>' +
+          '<span>' + esc(excerpt || 'Card art set in motion. For the in-game footage, open YouTube below or paste a clip.') + '</span>' +
           '<div class="tv-player-control-bar" id="tv-player-control-bar">' +
             '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-speed" title="Toggle playback speed">' + stageSpeed + 'x</button>' +
-            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-prev" title="Step back">|◄</button>' +
-            '<button type="button" class="tv-ctrl-playpause" id="tv-ctrl-playpause" title="' + (stagePlaying ? 'Pause' : 'Play') + '">' + (stagePlaying ? '⏸' : '▶') + '</button>' +
-            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-next" title="Step forward">►|</button>' +
-            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-replay" title="Replay animation">↺</button>' +
+            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-prev" aria-label="Back 3 seconds">' + icon('skip-back') + '</button>' +
+            '<button type="button" class="tv-ctrl-playpause" id="tv-ctrl-playpause" aria-label="' + (stagePlaying ? 'Pause' : 'Play') + '">' + icon(stagePlaying ? 'pause' : 'play') + '</button>' +
+            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-next" aria-label="Forward 3 seconds">' + icon('skip-forward') + '</button>' +
+            '<button type="button" class="tv-ctrl-btn" id="tv-ctrl-replay" aria-label="Replay">' + icon('rotate-ccw') + '</button>' +
             '<div class="tv-time-track" id="tv-time-track" title="Animation timeline">' +
               '<div class="tv-time-bar" id="tv-time-bar" style="width:' + progressPct + '%;"></div>' +
             '</div>' +
@@ -326,30 +306,27 @@ function openTvPreview(c, animType, animLabel) {
   overlay.setAttribute('aria-label', animLabel + ' preview');
   overlay.innerHTML = '<div class="tv-bezel-frame">' +
     '<div class="tv-top-status-bar">' +
-      '<span class="tv-status-led"><span></span> CH-01 · ' + esc(getSkillHeaderTitle()) + '</span>' +
-      '<div class="tv-view-modes">' +
-        (screenState.hasVideo ? '<button type="button" class="tv-mode-btn ' + (currentMode === 'video' ? 'active' : '') + '" id="tv-mode-video">▶ Video</button>' : '') +
-        '<button type="button" class="tv-mode-btn ' + (currentMode === 'stage' ? 'active' : '') + '" id="tv-mode-stage">📺 Stage</button>' +
+      '<div class="tv-title"><b>' + esc(animLabel) + '</b><span>' + esc(c.name) + '</span></div>' +
+      '<div class="tv-view-modes segmented">' +
+        (screenState.hasVideo ? '<button type="button" class="tv-mode-btn ' + (currentMode === 'video' ? 'active' : '') + '" id="tv-mode-video">Video</button>' : '') +
+        '<button type="button" class="tv-mode-btn ' + (currentMode === 'stage' ? 'active' : '') + '" id="tv-mode-stage">Card art</button>' +
       '</div>' +
+      '<button type="button" class="icon-btn tv-btn-close" id="tv-close-btn" aria-label="Close preview">' + icon('x') + '</button>' +
     '</div>' +
-      '<div class="tv-crt-scanlines"></div>' +
-      '<div class="tv-crt-glare"></div>' +
+    '<div class="tv-screen">' +
       '<div class="tv-screen-content" id="tv-screen-content">' + screenState.html + '</div>' +
     '</div>' +
-    '<div class="tv-clip-drawer" id="tv-clip-drawer" style="display:none;">' +
+    '<div class="tv-clip-drawer" id="tv-clip-drawer" hidden>' +
       '<form class="tv-clip-bar" id="tv-clip-form">' +
-        '<input type="url" id="tv-clip-input" class="tv-clip-input" value="' + esc(screenState.customValue) + '" placeholder="Paste YouTube or direct .mp4/.webm clip URL...">' +
-        '<button type="submit" class="btn btn-primary tv-clip-apply">Play in TV</button>' +
-        '<button type="button" class="btn tv-clip-clear" id="tv-clip-clear"' + (screenState.hasCustom ? '' : ' hidden') + '>Reset</button>' +
+        '<input type="url" id="tv-clip-input" class="tv-clip-input" value="' + esc(screenState.customValue) + '" placeholder="YouTube link or direct .mp4 / .webm address" aria-label="Clip address">' +
+        '<button type="submit" class="btn btn-primary tv-clip-apply">Use clip</button>' +
+        '<button type="button" class="btn btn-quiet tv-clip-clear" id="tv-clip-clear"' + (screenState.hasCustom ? '' : ' hidden') + '>Remove clip</button>' +
       '</form>' +
     '</div>' +
     '<div class="tv-monitor-bottom">' +
-      '<div class="tv-dock-left">' +
-        '<a class="btn btn-tv-yt" href="' + esc(ytSearchLink) + '" target="_blank" rel="noopener noreferrer" title="Watch full animation showcase on YouTube">▶ YouTube ↗</a>' +
-        (fyiLink ? '<a class="btn btn-tv-fyi" href="' + esc(fyiLink) + '" target="_blank" rel="noopener noreferrer" title="Open character animations on DOKKAN.FYI">🌐 FYI ↗</a>' : '') +
-        '<button type="button" class="btn btn-tv-toggle-clip" id="tv-toggle-clip-btn" title="Paste or edit custom video clip">' + (screenState.hasCustom ? '★ Custom clip active' : '＋ Set clip URL') + '</button>' +
-      '</div>' +
-      '<button type="button" class="tv-btn-close" id="tv-close-btn">CLOSE TV</button>' +
+      '<a class="btn btn-quiet" href="' + esc(ytSearchLink) + '" target="_blank" rel="noopener noreferrer">YouTube ' + icon('external-link') + '</a>' +
+      (fyiLink ? '<a class="btn btn-quiet" href="' + esc(fyiLink) + '" target="_blank" rel="noopener noreferrer">DOKKAN.FYI ' + icon('external-link') + '</a>' : '') +
+      '<button type="button" class="btn btn-quiet" id="tv-toggle-clip-btn">' + (screenState.hasCustom ? 'Change clip' : 'Use your own clip') + '</button>' +
     '</div>' +
   '</div>';
 
@@ -378,15 +355,22 @@ function openTvPreview(c, animType, animLabel) {
     }, 1000);
   };
 
+  var modalLayer = $('#modal-root');
+  if (modalLayer) modalLayer.inert = true;
   var closeTv = function () {
     stopTimer();
     overlay.remove();
+    if (modalLayer) modalLayer.inert = false;
+    closeTvPreview = function () {};
+    if (opener && opener.isConnected) opener.focus();
   };
+  closeTvPreview = closeTv;
   overlay.addEventListener('click', function (e) {
     if (e.target === overlay) closeTv();
   });
   var closeBtn = document.getElementById('tv-close-btn');
-  if (closeBtn) closeBtn.onclick = closeTv;
+  closeBtn.onclick = closeTv;
+  closeBtn.focus();
 
   var bindStageControls = function () {
     var stage = document.getElementById('tv-anim-stage');
@@ -401,8 +385,8 @@ function openTvPreview(c, animType, animLabel) {
         stagePlaying = !stagePlaying;
         stage.classList.toggle('is-playing', stagePlaying);
         stage.classList.toggle('is-paused', !stagePlaying);
-        playpause.textContent = stagePlaying ? '⏸' : '▶';
-        playpause.title = stagePlaying ? 'Pause' : 'Play';
+        playpause.innerHTML = icon(stagePlaying ? 'pause' : 'play');
+        playpause.setAttribute('aria-label', stagePlaying ? 'Pause' : 'Play');
         if (stagePlaying) startTimer();
         else stopTimer();
       };
@@ -417,8 +401,8 @@ function openTvPreview(c, animType, animLabel) {
         stage.classList.add('is-playing');
         stage.classList.remove('is-paused');
         if (playpause) {
-          playpause.textContent = '⏸';
-          playpause.title = 'Pause';
+          playpause.innerHTML = icon('pause');
+          playpause.setAttribute('aria-label', 'Pause');
         }
         var barEl = document.getElementById('tv-time-bar');
         var timeEl = document.getElementById('tv-time-label');
@@ -470,14 +454,12 @@ function openTvPreview(c, animType, animLabel) {
     var clipToggle = document.getElementById('tv-toggle-clip-btn');
     var vidBtn = document.getElementById('tv-mode-video');
     var stgBtn = document.getElementById('tv-mode-stage');
-    var fyiBtn = document.getElementById('tv-mode-fyi');
 
     if (scr) scr.innerHTML = next.html;
     if (clr) clr.hidden = !next.hasCustom;
-    if (clipToggle) clipToggle.textContent = next.hasCustom ? '★ Custom clip active' : '＋ Set clip URL';
+    if (clipToggle) clipToggle.textContent = next.hasCustom ? 'Change clip' : 'Use your own clip';
     if (vidBtn) vidBtn.classList.toggle('active', currentMode === 'video');
     if (stgBtn) stgBtn.classList.toggle('active', currentMode === 'stage');
-    if (fyiBtn) fyiBtn.classList.toggle('active', currentMode === 'fyi');
 
     if (currentMode === 'stage') bindStageControls();
     else stopTimer();
@@ -485,7 +467,6 @@ function openTvPreview(c, animType, animLabel) {
 
   var modeVideoBtn = document.getElementById('tv-mode-video');
   var modeStageBtn = document.getElementById('tv-mode-stage');
-  var modeFyiBtn = document.getElementById('tv-mode-fyi');
   if (modeVideoBtn) {
     modeVideoBtn.onclick = function () {
       currentMode = 'video';
@@ -498,19 +479,13 @@ function openTvPreview(c, animType, animLabel) {
       refreshScreen();
     };
   }
-  if (modeFyiBtn) {
-    modeFyiBtn.onclick = function () {
-      currentMode = 'fyi';
-      refreshScreen();
-    };
-  }
 
   var toggleClipBtn = document.getElementById('tv-toggle-clip-btn');
   var clipDrawer = document.getElementById('tv-clip-drawer');
   if (toggleClipBtn && clipDrawer) {
     toggleClipBtn.onclick = function () {
-      var isOpen = clipDrawer.style.display !== 'none';
-      clipDrawer.style.display = isOpen ? 'none' : 'block';
+      clipDrawer.hidden = !clipDrawer.hidden;
+      if (!clipDrawer.hidden && clipInput) clipInput.focus();
     };
   }
 
@@ -532,7 +507,7 @@ function openTvPreview(c, animType, animLabel) {
       saveTvClip(c.id, animType, val);
       currentMode = 'video';
       refreshScreen();
-      toast('Custom animation clip applied.', 'ok');
+      toast('Clip saved for this animation.', 'ok');
     };
   }
   if (clearBtn) {
@@ -541,7 +516,7 @@ function openTvPreview(c, animType, animLabel) {
       if (clipInput) clipInput.value = '';
       currentMode = 'stage';
       refreshScreen();
-      toast('Custom clip reset to default.', 'ok');
+      toast('Clip removed.', 'ok');
     };
   }
 
@@ -714,7 +689,7 @@ function formatKitHtml(raw, isPassive) {
   var legendHtml = '';
   if (isPassive && (hasOnce || hasForever || hasBoost || hasDebuff)) {
     legendHtml = '<div class="kit-pill-legend">' +
-      '<span class="legend-title">BATTLE BADGES:</span>' +
+      '<span class="legend-title">Key</span>' +
       (hasOnce ? '<span class="legend-chip" title="Activates only once per battle"><img src="' + esc(assetSrc('assets/dokkan-icons/badge-once.png')) + '" alt="! 1"> <b>Once only</b></span>' : '') +
       (hasForever ? '<span class="legend-chip" title="Active for the rest of battle with no turn limit"><img src="' + esc(assetSrc('assets/dokkan-icons/badge-forever.png')) + '" alt="clock ∞"> <b>Permanent</b></span>' : '') +
       (hasBoost ? '<span class="legend-chip" title="Stat boost"><img src="' + esc(assetSrc('assets/dokkan-icons/arrow-up-green.png')) + '" alt="↑"> <b>Boost</b></span>' : '') +
@@ -781,44 +756,10 @@ async function fetchStageKitForCard(c, stage) {
 function flipToDetailTab(nextTab) {
   if (!nextTab || nextTab === detailTab) return;
   removeCompatPopover();
-  var modal = $('.modal');
-  var reduceMotion = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var order = ['overview', 'kit', 'progress', 'categories'];
-  var oldIdx = order.indexOf(detailTab);
-  var newIdx = order.indexOf(nextTab);
-  var isReverse = newIdx >= 0 && oldIdx >= 0 && newIdx < oldIdx;
-
-  if (!modal || reduceMotion) {
-    detailTab = nextTab;
-    renderDetails();
-    return;
-  }
-
-  if (modalFlipTimer) { clearTimeout(modalFlipTimer); modalFlipTimer = null; }
-  modal.classList.remove('is-flipping-in', 'is-flipping-out', 'flip-reverse');
-  void modal.offsetWidth;
-  if (isReverse) modal.classList.add('flip-reverse');
-  modal.classList.add('is-flipping-out');
-
-  modalFlipTimer = setTimeout(function () {
-    detailTab = nextTab;
-    renderDetails();
-    var m = $('.modal');
-    if (m) {
-      m.scrollTop = 0;
-      m.classList.remove('is-flipping-out');
-      if (isReverse) m.classList.add('flip-reverse');
-      else m.classList.remove('flip-reverse');
-      m.classList.add('is-flipping-in');
-      modalFlipTimer = setTimeout(function () {
-        var m2 = $('.modal');
-        if (m2) m2.classList.remove('is-flipping-in', 'flip-reverse');
-        modalFlipTimer = null;
-      }, 210);
-    } else {
-      modalFlipTimer = null;
-    }
-  }, 150);
+  detailTab = nextTab;
+  renderDetails();
+  var tab = $('[data-detail-tab="' + nextTab + '"]');
+  if (tab) tab.focus();
 }
 
 function openDetails(id) {
@@ -836,7 +777,7 @@ function openDetails(id) {
       ? 'SEZA'
       : ((c.ezaStage === 'EZA' || c.hasEza) ? 'EZA' : 'base');
   }
-  showModal(c.name, 'CHARACTER DOSSIER / ' + esc(c.rarity || 'UR') + ' ' + esc(c.type || ''), '<div id="detail-content" class="polished-modal-wrap"></div>', true);
+  showModal(c.name, c.title || '', '<div id="detail-content" class="polished-modal-wrap"></div>', true);
   renderDetails();
   if (/^\d{5,8}$/.test(String(c.id || '')) && (!Array.isArray(c.awakeningPath) || !c.awakeningPath.length) && !c._mdFetched) {
     c._mdFetched = true;
@@ -854,7 +795,7 @@ function renderStageAndTierBar(awakeningStages, selectedIdx, ezaTiers, activeTie
   var tierButtonsHtml = '';
   if (ezaTiers.length > 1) {
     tierButtonsHtml = '<div class="tier-switch-block">' +
-      '<span class="strip-kicker">KIT TIER</span>' +
+      '<span class="strip-kicker">Awakening</span>' +
       '<div class="strip-pill-group eza-tier-group">' +
         ezaTiers.map(function (t) {
           var isSel = t.key === activeTier;
@@ -865,23 +806,23 @@ function renderStageAndTierBar(awakeningStages, selectedIdx, ezaTiers, activeTie
     '</div>';
   } else {
     tierButtonsHtml = '<div class="tier-switch-block">' +
-      '<span class="strip-kicker">KIT TIER</span>' +
-      '<span class="tier-base-only">Base only</span>' +
+      '<span class="strip-kicker">Awakening</span>' +
+      '<span class="tier-base-only">No EZA</span>' +
     '</div>';
   }
 
   var altArtHtml = (cardObj && cardObj.altArt && cardObj.altArt.id)
     ? '<div class="alt-art-switch-block">' +
-        '<span class="strip-kicker">ALTERNATE ART</span>' +
+        '<span class="strip-kicker">Alternate art</span>' +
         '<button type="button" class="alt-art-toggle-btn' + (cardObj.useAltArt ? ' active' : '') + '" data-toggle-alt-art aria-pressed="' + (cardObj.useAltArt ? 'true' : 'false') + '" title="Toggle between Standard and Alternate Card Art (ID ' + esc(cardObj.altArt.id) + ')">' +
-          (cardObj.useAltArt ? '★ Alt Art: ON' : 'Alt Art: OFF') +
+          (cardObj.useAltArt ? 'On' : 'Off') +
         '</button>' +
       '</div>'
     : '';
 
   return '<div class="card-awakening-strip' + (isCompact ? ' is-kit-toolbar' : '') + '">' +
     '<div class="stage-switch-block">' +
-      '<span class="strip-kicker">RARITY STAGE</span>' +
+      '<span class="strip-kicker">Stage</span>' +
       '<div class="strip-pill-group">' + stageButtonsHtml + '</div>' +
     '</div>' +
     tierButtonsHtml +
@@ -903,11 +844,11 @@ function renderCompatPopover(c, anchorBtn, kind, value) {
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', 'Compatible box units');
 
-  var kindLabel = kind === 'link' ? 'LINK PARTNER' : 'CATEGORY ALLY';
+  var kindLabel = kind === 'link' ? 'Link partners' : 'Same category';
   var bodyHtml = matches.length
     ? '<div class="compat-unit-list">' + matches.slice(0, 12).map(function (m) {
         var u = m.unit;
-        var ratio = m.sharedCount + '/' + m.totalSourceLinks + ' Links';
+        var ratio = m.sharedCount + '/' + m.totalSourceLinks + ' links';
         var linkNames = m.sharedLinks.slice(0, 3).join(', ') + (m.sharedLinks.length > 3 ? ' +' + (m.sharedLinks.length - 3) : '');
         return '<button type="button" class="compat-unit-row" data-jump-card="' + esc(u.id) + '">' +
           art(u, 'picker-thumb') +
@@ -970,6 +911,7 @@ function renderDetails(opts) {
   var c = cardFromState(currentDetails);
   if (!c) return;
   detailTab = detailTab || 'overview';
+  var owned = Boolean(ownedById(c.id));
   var content = $('#detail-content');
   if (!content) return;
   var modalEl = $('.modal');
@@ -1088,8 +1030,7 @@ function renderDetails(opts) {
 
   var tvBtn = function (type, label) {
     return '<button type="button" class="tv-preview-btn" data-tv-type="' + esc(type) + '" data-tv-label="' + esc(label) + '" title="Preview ' + esc(label) + ' animation">' +
-      '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12zm-11-2l6-4-6-4v8z"/></svg>' +
-      '<span>PREVIEW</span>' +
+      icon('play') + '<span>Play</span>' +
     '</button>';
   };
 
@@ -1098,55 +1039,55 @@ function renderDetails(opts) {
     if (stageKit._failed) {
       kitBlocks.push(
         '<div class="kit-block kit-stage-notice">' +
-          '<h3>' + esc(activeStage.rarity || 'STAGE') + ' KIT UNAVAILABLE</h3>' +
-          '<p>Could not load the individual ' + esc(activeStage.rarity || '') + ' Markdown record (ID ' + esc(stageKit._stageId) + ') from DOKKAN.FYI right now.</p>' +
-          '<div style="margin-top:10px"><button type="button" class="btn btn-quiet" data-retry-stage="' + esc(stageKit._stageId) + '">↻ Retry fetch</button></div>' +
+          '<h3>The ' + esc(activeStage.rarity || '') + ' kit did not load</h3>' +
+          '<p>DOKKAN.FYI did not answer for card ' + esc(stageKit._stageId) + '.</p>' +
+          '<div style="margin-top:10px"><button type="button" class="btn btn-quiet" data-retry-stage="' + esc(stageKit._stageId) + '">Try again</button></div>' +
         '</div>'
       );
     } else {
       kitBlocks.push(
         '<div class="kit-block kit-stage-notice is-loading">' +
-          '<h3>LOADING ' + esc(activeStage.rarity || 'STAGE') + ' KIT</h3>' +
-          '<p>Fetching unique Leader Skill, Super Attack, and Passive for ' + esc(activeStage.rarity || 'stage') + ' (ID ' + esc(stageKit._stageId) + ') from DOKKAN.FYI…</p>' +
+          '<h3>Loading the ' + esc(activeStage.rarity || '') + ' kit…</h3>' +
+          '<p>Asking DOKKAN.FYI for card ' + esc(stageKit._stageId) + '.</p>' +
         '</div>'
       );
     }
   } else {
     if (stageKit.leaderSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>LEADER SKILL' + (activeTier !== 'base' ? ' <span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.leaderSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Leader skill' + (activeTier !== 'base' ? ' <span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.leaderSkill) + '</div></div>');
     }
     if (stageKit.superAttack) {
-      kitBlocks.push('<div class="kit-block"><h3>SUPER ATTACK ' + tvBtn('super', 'Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.superAttack) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Super Attack ' + tvBtn('super', 'Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.superAttack) + '</div></div>');
     }
     if (stageKit.ultraSuperAttack) {
-      kitBlocks.push('<div class="kit-block"><h3>ULTRA SUPER ATTACK ' + tvBtn('ultra', 'Ultra Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.ultraSuperAttack) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Ultra Super Attack ' + tvBtn('ultra', 'Ultra Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.ultraSuperAttack) + '</div></div>');
     }
     if (stageKit.unitSuperAttack) {
-      kitBlocks.push('<div class="kit-block"><h3>UNIT SUPER ATTACK ' + tvBtn('unit', 'Unit Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.unitSuperAttack) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Unit Super Attack ' + tvBtn('unit', 'Unit Super Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.unitSuperAttack) + '</div></div>');
     }
     if (stageKit.passive) {
-      kitBlocks.push('<div class="kit-block"><h3>PASSIVE SKILL' + (activeTier !== 'base' ? ' <span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.passive, true) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Passive skill' + (activeTier !== 'base' ? ' <span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.passive, true) + '</div></div>');
     }
     if (stageKit.introSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>ENTRANCE ANIMATION ' + tvBtn('intro', 'Entrance Animation') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.introSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Entrance ' + tvBtn('intro', 'Entrance Animation') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.introSkill) + '</div></div>');
     }
     if (stageKit.activeSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>ACTIVE SKILL ' + tvBtn('active', 'Active Skill') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.activeSkill) + '</div>' + (stageKit.activeSkillCondition ? '<small class="card-back-cond">Condition: ' + esc(stageKit.activeSkillCondition) + '</small>' : '') + '</div>');
+      kitBlocks.push('<div class="kit-block"><h3>Active skill ' + tvBtn('active', 'Active Skill') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.activeSkill) + '</div>' + (stageKit.activeSkillCondition ? '<small class="card-back-cond">Condition: ' + esc(stageKit.activeSkillCondition) + '</small>' : '') + '</div>');
     }
     if (stageKit.standbySkill) {
-      kitBlocks.push('<div class="kit-block"><h3>STANDBY SKILL ' + tvBtn('standby', 'Standby Skill') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.standbySkill) + '</div>' + (stageKit.standbyCondition ? '<small class="card-back-cond">Condition: ' + esc(stageKit.standbyCondition) + '</small>' : '') + '</div>');
+      kitBlocks.push('<div class="kit-block"><h3>Standby skill ' + tvBtn('standby', 'Standby Skill') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.standbySkill) + '</div>' + (stageKit.standbyCondition ? '<small class="card-back-cond">Condition: ' + esc(stageKit.standbyCondition) + '</small>' : '') + '</div>');
     }
     if (stageKit.finishSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>FINISH EFFECT ' + tvBtn('finish', 'Finish Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.finishSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Finish effect ' + tvBtn('finish', 'Finish Attack') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.finishSkill) + '</div></div>');
     }
     if (stageKit.domainSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>DOMAIN ' + tvBtn('domain', 'Domain Expansion') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.domainSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Domain ' + tvBtn('domain', 'Domain Expansion') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.domainSkill) + '</div></div>');
     }
     if (stageKit.revivalSkill) {
-      kitBlocks.push('<div class="kit-block"><h3>REVIVAL ' + tvBtn('revival', 'Revival Counter') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.revivalSkill) + '</div></div>');
+      kitBlocks.push('<div class="kit-block"><h3>Revival ' + tvBtn('revival', 'Revival Counter') + '</h3><div class="kit-block-body">' + formatKitHtml(stageKit.revivalSkill) + '</div></div>');
     }
     if (stageKit.hasKoScreen) {
-      kitBlocks.push('<div class="kit-block"><h3>K.O. SCREEN ' + tvBtn('ko', 'K.O. Screen') + '</h3><p>Triggers exclusive victory cinematic frame when landing the finishing blow.</p></div>');
+      kitBlocks.push('<div class="kit-block"><h3>K.O. screen ' + tvBtn('ko', 'K.O. Screen') + '</h3><p>Plays a special victory screen when this card lands the finishing blow.</p></div>');
     }
   }
 
@@ -1156,7 +1097,7 @@ function renderDetails(opts) {
         var iconUrl = typeof dokkanStatusIconUrl === 'function' ? dokkanStatusIconUrl(t) : '';
         return '<span class="' + (iconUrl ? 'has-status-ico' : '') + '">' +
           (iconUrl ? '<img class="status-ico-inline" src="' + esc(iconUrl) + '" alt="">' : '') +
-          esc(t) + '</span>';
+          esc(t.charAt(0) + t.slice(1).toLowerCase().replace(/\bk\.o\./, 'K.O.').replace(/\bko\b/, 'KO').replace(/\b(atk|def|ki)\b/g, function (s) { return s === 'ki' ? 'Ki' : s.toUpperCase(); })) + '</span>';
       }).join('') + '</div>'
     : '';
 
@@ -1182,38 +1123,39 @@ function renderDetails(opts) {
     return '<div class="chance-tier-row ' + (isActive ? 'active-tier' : '') + '">' +
       '<span class="chance-tier-label">' + esc(t.name) + '</span>' +
       '<span class="chance-tier-rate">' + esc(t.pct) + '</span>' +
-      '<span class="chance-tier-state">' + (isActive ? '★ ' + esc(match.details) : '—') + '</span>' +
+      '<span class="chance-tier-state">' + (isActive ? esc(match.details) : '') + '</span>' +
     '</div>';
   }).join('');
 
   var detectedSummaryHtml = chances.activeMatches.length
-    ? '<div class="cheat-summary-pillbox"><b>★ Detected on ' + esc(activeStage.rarity || c.rarity) + (activeTier !== 'base' ? ' (' + esc(activeTier) + ')' : '') + ':</b> ' + chances.activeMatches.map(function (m) {
+    ? '<div class="cheat-summary-pillbox"><b>In this kit</b> ' + chances.activeMatches.map(function (m) {
         var mIco = matchIconForDetail(m.details);
         return '<span class="summary-chip">' +
           (mIco ? '<img class="status-ico-inline" src="' + esc(mIco) + '" alt="">' : '') +
           esc(m.tier) + ' (' + esc(m.pct) + ' ' + esc(m.details) + ')</span>';
       }).join(' ') + '</div>'
-    : '<div class="cheat-summary-pillbox subtle">No percentage passive text on this stage. Evasion/Crit/Additional roll chances rely on Hidden Potential.</div>';
+    : '<div class="cheat-summary-pillbox subtle">No chance-based effects in this kit. Dodge, critical and additional rolls come from Hidden Potential alone.</div>';
 
   var statusIcons = (!stageKit._needsFetch && typeof getCardStatusIcons === 'function') ? getCardStatusIcons(effectiveCard) : [];
   var statusWindowHtml = '<div class="cheat-window status-cheat-window">' +
-    '<div class="cheat-window-header"><span class="window-title">BATTLE STATUS ICONS</span><span class="window-tag">' + statusIcons.length + ' ACTIVE</span></div>' +
+    '<div class="cheat-window-header"><h3 class="window-title">Battle effects</h3></div>' +
     '<div class="cheat-window-body">' +
       (statusIcons.length
         ? '<div class="dokkan-status-strip">' + statusIcons.map(function (st) {
             return '<span class="dokkan-status-badge" title="' + esc(st.label) + '"><img src="' + esc(st.icon) + '" alt="' + esc(st.label) + '"><span>' + esc(st.label) + '</span></span>';
           }).join('') + '</div>'
-        : '<p class="window-desc">No special passive battle status icons detected on this stage.</p>') +
+        : '<p class="window-desc">None found in the kit text.</p>') +
     '</div>' +
   '</div>';
 
   var tabsNav = '<div class="detail-tabs modal-detail-tabs" role="tablist">' +
-    '<button type="button" role="tab" aria-selected="' + (detailTab === 'overview') + '" class="' + (detailTab === 'overview' ? 'active' : '') + '" data-detail-tab="overview">Overview &amp; Cheat Sheet</button>' +
-    '<button type="button" role="tab" aria-selected="' + (detailTab === 'kit') + '" class="' + (detailTab === 'kit' ? 'active' : '') + '" data-detail-tab="kit">Full Kit &amp; Animations</button>' +
-    '<button type="button" role="tab" aria-selected="' + (detailTab === 'progress') + '" class="' + (detailTab === 'progress' ? 'active' : '') + '" data-detail-tab="progress">My Progress</button>' +
-    '<button type="button" role="tab" aria-selected="' + (detailTab === 'categories') + '" class="' + (detailTab === 'categories' ? 'active' : '') + '" data-detail-tab="categories">Links &amp; Categories</button>' +
+    '<button type="button" role="tab" aria-selected="' + (detailTab === 'overview') + '" class="' + (detailTab === 'overview' ? 'active' : '') + '" data-detail-tab="overview">Overview</button>' +
+    '<button type="button" role="tab" aria-selected="' + (detailTab === 'kit') + '" class="' + (detailTab === 'kit' ? 'active' : '') + '" data-detail-tab="kit">Kit</button>' +
+    '<button type="button" role="tab" aria-selected="' + (detailTab === 'progress') + '" class="' + (detailTab === 'progress' ? 'active' : '') + '" data-detail-tab="progress">My progress</button>' +
+    '<button type="button" role="tab" aria-selected="' + (detailTab === 'categories') + '" class="' + (detailTab === 'categories' ? 'active' : '') + '" data-detail-tab="categories">Links &amp; categories</button>' +
   '</div>';
 
+  var stageRenamed = displayName !== c.name || displayTitle !== c.title;
   var overviewSwitcher = renderStageAndTierBar(awakeningStages, c._selectedArtIdx, ezaTiers, activeTier, false, c);
   var kitSwitcher = renderStageAndTierBar(awakeningStages, c._selectedArtIdx, ezaTiers, activeTier, true, c);
 
@@ -1226,7 +1168,7 @@ function renderDetails(opts) {
           '<div class="card-foil-border"></div>' +
           '<div class="card-front-top-orbs">' +
             '<div class="card-type-orb ' + esc(String(c.type || '').toLowerCase()) + '">' +
-              '<span class="type-class">' + esc(c.unitClass === 'Extreme' ? 'EXT' : 'SUPER') + '</span>' +
+              '<span class="type-class">' + esc(c.unitClass || '') + '</span>' +
               '<span class="type-name">' + esc(c.type || 'AGL') + '</span>' +
             '</div>' +
             '<div class="card-rarity-crest" id="card-front-rarity">' + esc(activeCrestText) + '</div>' +
@@ -1235,62 +1177,57 @@ function renderDetails(opts) {
         '</div>' +
         overviewSwitcher +
         '<div class="inspector-nameplate">' +
-          '<div class="card-front-title-text">' + esc(displayTitle) + '</div>' +
-          '<div class="card-front-name-text">' + esc(displayName) + '</div>' +
+          (stageRenamed ? '<div class="card-front-title-text">' + esc(displayTitle) + '</div><div class="card-front-name-text">' + esc(displayName) + '</div>' : '') +
           '<div class="card-front-stats-grid">' +
-            '<div class="stat-pill"><span>LV</span> <b>' + esc(isMainStage ? c.level : displayMaxLv) + '/' + displayMaxLv + '</b></div>' +
-            '<div class="stat-pill"><span>SA</span> <b>' + esc(isMainStage ? c.sa : displayMaxSA) + '/' + esc(isMainStage ? (c.targetSA || displayMaxSA) : displayMaxSA) + '</b></div>' +
+            '<div class="stat-pill"><span>LV</span> <b>' + esc(isMainStage && owned ? c.level : displayMaxLv) + '/' + displayMaxLv + '</b></div>' +
+            '<div class="stat-pill"><span>SA</span> <b>' + esc(isMainStage && owned ? c.sa : displayMaxSA) + '/' + esc(isMainStage ? (c.targetSA || displayMaxSA) : displayMaxSA) + '</b></div>' +
             '<div class="stat-pill"><span>HP</span> <b>' + esc((effectiveCard.stats && effectiveCard.stats.hp) || '—') + '</b></div>' +
             '<div class="stat-pill"><span>ATK</span> <b>' + esc((effectiveCard.stats && effectiveCard.stats.atk) || '—') + '</b></div>' +
             '<div class="stat-pill"><span>DEF</span> <b>' + esc((effectiveCard.stats && effectiveCard.stats.def) || '—') + '</b></div>' +
           '</div>' +
         '</div>' +
-        statusWindowHtml +
       '</div>' +
       '<div class="inspector-cheat-column">' +
+        statusWindowHtml +
         '<div class="cheat-window">' +
           '<div class="cheat-window-header">' +
-            '<span class="window-title">DOKKAN CHANCE TIERS</span>' +
-            '<span class="window-tag">' + esc(activeStage.rarity || c.rarity || 'UR') + (activeTier !== 'base' ? ' · ' + esc(activeTier) : '') + '</span>' +
+            '<h3 class="window-title">What “chance” means here</h3>' +
           '</div>' +
           '<div class="cheat-window-body">' +
-            '<p class="window-desc">Dokkan probability tiers. Highlighted rows are active on this stage:</p>' +
             '<div class="chance-tiers-list">' + chanceRowsHtml + '</div>' +
             detectedSummaryHtml +
           '</div>' +
         '</div>' +
         '<div class="cheat-window">' +
           '<div class="cheat-window-header">' +
-            '<span class="window-title">BATTLE MECHANICS &amp; DEFENSE</span>' +
-            '<span class="window-tag">RULES</span>' +
+            '<h3 class="window-title">Defence</h3>' +
           '</div>' +
           '<div class="cheat-window-body">' +
             '<div class="cheat-mech-grid">' +
               '<div class="mech-cell ' + (effectiveCard.hasGuard || /guards?\s+all\s+attacks/i.test(effectiveCard.passive || '') ? 'active-mech' : '') + '">' +
-                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="assets/dokkan-icons/guard.png" alt=""><b>GUARD</b></span>' + ((effectiveCard.hasGuard || /guards?\s+all\s+attacks/i.test(effectiveCard.passive || '')) ? '<span class="mech-active-badge">★ ACTIVE</span>' : '') + '</div>' +
-                '<p>Converts incoming attacks to Type Disadvantage (0.5x damage) and blocks critical hits.</p>' +
+                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/guard.png')) + '" alt=""><b>Guard</b></span>' + ((effectiveCard.hasGuard || /guards?\s+all\s+attacks/i.test(effectiveCard.passive || '')) ? '<span class="mech-active-badge">Has it</span>' : '') + '</div>' +
+                '<p>Attacks land as if at a type disadvantage, and cannot crit.</p>' +
               '</div>' +
               '<div class="mech-cell ' + (effectiveCard.hasDamageReduction || /damage\s+reduction\s+rate|reduces?\s+damage\s+received/i.test(effectiveCard.passive || '') ? 'active-mech' : '') + '">' +
-                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="assets/dokkan-icons/damage-reduction.png" alt=""><b>DAMAGE REDUCTION</b></span>' + ((effectiveCard.hasDamageReduction || /damage\s+reduction\s+rate|reduces?\s+damage\s+received/i.test(effectiveCard.passive || '')) ? '<span class="mech-active-badge">★ ACTIVE</span>' : '') + '</div>' +
-                '<p>Percentage deduction before defense calculation. Stacks additively with items.</p>' +
+                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/damage-reduction.png')) + '" alt=""><b>Damage reduction</b></span>' + ((effectiveCard.hasDamageReduction || /damage\s+reduction\s+rate|reduces?\s+damage\s+received/i.test(effectiveCard.passive || '')) ? '<span class="mech-active-badge">Has it</span>' : '') + '</div>' +
+                '<p>Takes a percentage off damage before DEF is applied. Adds up with items.</p>' +
               '</div>' +
               '<div class="mech-cell ' + (effectiveCard.hasTarget || /\btaunt\b|directs?\s+(?:all\s+)?(?:attacks|enemy\s+attacks)\s+to/i.test(effectiveCard.passive || effectiveCard.activeSkill || '') ? 'active-mech' : '') + '">' +
-                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="assets/dokkan-icons/target.png" alt=""><b>TARGET / TAUNT</b></span>' + ((effectiveCard.hasTarget || /\btaunt\b|directs?\s+(?:all\s+)?(?:attacks|enemy\s+attacks)\s+to/i.test(effectiveCard.passive || effectiveCard.activeSkill || '')) ? '<span class="mech-active-badge">★ ACTIVE</span>' : '') + '</div>' +
-                '<p>Forces single-target enemy attacks onto this unit.</p>' +
+                '<div class="mech-head"><span class="mech-head-title"><img class="mech-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/target.png')) + '" alt=""><b>Taunt</b></span>' + ((effectiveCard.hasTarget || /\btaunt\b|directs?\s+(?:all\s+)?(?:attacks|enemy\s+attacks)\s+to/i.test(effectiveCard.passive || effectiveCard.activeSkill || '')) ? '<span class="mech-active-badge">Has it</span>' : '') + '</div>' +
+                '<p>Draws single-target attacks to this card.</p>' +
               '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
         '<div class="cheat-window">' +
           '<div class="cheat-window-header">' +
-            '<span class="window-title">HIDDEN POTENTIAL ROLL RATES</span>' +
-            '<span class="window-tag">POTENTIAL</span>' +
+            '<h3 class="window-title">Hidden Potential rolls</h3>' +
           '</div>' +
           '<div class="cheat-window-body">' +
             '<div class="pot-rates-grid">' +
-              '<div class="pot-rate-box"><img class="pot-status-ico" src="assets/dokkan-icons/additional.png" alt=""><span class="pot-label">ADDITIONAL (LV ' + (c.additional || 0) + ')</span><span class="pot-pct">' + ((c.additional || 0) * 2) + '%</span><small>2% per pt</small></div>' +
-              '<div class="pot-rate-box"><img class="pot-status-ico" src="assets/dokkan-icons/critical.png" alt=""><span class="pot-label">CRITICAL (LV ' + (c.critical || 0) + ')</span><span class="pot-pct">' + ((c.critical || 0) * 2) + '%</span><small>2% per pt</small></div>' +
-              '<div class="pot-rate-box"><img class="pot-status-ico" src="assets/dokkan-icons/evasion.png" alt=""><span class="pot-label">DODGE (LV ' + (c.dodge || 0) + ')</span><span class="pot-pct">' + (c.dodge || 0) + '%</span><small>1% per pt</small></div>' +
+              '<div class="pot-rate-box"><img class="pot-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/additional.png')) + '" alt=""><span class="pot-label">Additional, level ' + (c.additional || 0) + '</span><span class="pot-pct">' + ((c.additional || 0) * 2) + '%</span></div>' +
+              '<div class="pot-rate-box"><img class="pot-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/critical.png')) + '" alt=""><span class="pot-label">Critical, level ' + (c.critical || 0) + '</span><span class="pot-pct">' + ((c.critical || 0) * 2) + '%</span></div>' +
+              '<div class="pot-rate-box"><img class="pot-status-ico" src="' + esc(resolveLocalAsset('assets/dokkan-icons/evasion.png')) + '" alt=""><span class="pot-label">Dodge, level ' + (c.dodge || 0) + '</span><span class="pot-pct">' + (c.dodge || 0) + '%</span></div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -1301,17 +1238,15 @@ function renderDetails(opts) {
   var kitPanel = '<div class="detail-tab-content ' + (detailTab === 'kit' ? 'active' : '') + '" data-detail-panel="kit">' +
     '<div class="kit-stage-header">' +
       kitSwitcher +
-      '<div class="kit-stage-context">' +
-        '<span class="kit-stage-badge">' + esc(activeStage.rarity || c.rarity || 'UR') + '</span>' +
-        (activeTier !== 'base' ? '<span class="kit-tier-tag">' + esc(activeTier) + '</span>' : '') +
-        '<span class="kit-stage-title">' + esc(displayTitle ? '[' + displayTitle + '] ' + displayName : displayName) + '</span>' +
-      '</div>' +
+      (stageRenamed ? '<div class="kit-stage-context">' + esc(displayTitle ? '[' + displayTitle + '] ' + displayName : displayName) + '</div>' : '') +
     '</div>' +
     animTagsHtml +
-    '<div class="kit-blocks-stack">' + (kitBlocks.length ? kitBlocks.join('') : '<div class="kit-block"><p class="kit-empty">No kit data loaded on this stage yet.</p></div>') + '</div>' +
+    '<div class="kit-blocks-stack">' + (kitBlocks.length ? kitBlocks.join('') : '<div class="kit-block"><p class="kit-empty">No kit text yet. Load the card catalog from the Box page to fill it in.</p></div>') + '</div>' +
   '</div>';
 
-  var progressPanel = '<div class="detail-tab-content ' + (detailTab === 'progress' ? 'active' : '') + '" data-detail-panel="progress">' +
+  var progressPanel = '<div class="detail-tab-content ' + (detailTab === 'progress' ? 'active' : '') + '" data-detail-panel="progress">' + (!owned
+    ? '<div class="synergy-empty"><b>This card is not in your box.</b><p>Add it to track its level, Super Attack and Hidden Potential.</p><button type="button" class="btn btn-primary" data-add-card>Add to box</button></div>'
+    :
     '<div class="stat-editor-grid">' +
       fieldInput('Character name', 'name', c.name, 'text') +
       fieldInput('Card title', 'title', c.title, 'text') +
@@ -1329,8 +1264,8 @@ function renderDetails(opts) {
       fieldInput('ATK (max)', 'atk', c.stats && c.stats.atk || '', 'text') +
       fieldInput('DEF (max)', 'def', c.stats && c.stats.def || '', 'text') +
     '</div>' +
-    '<div class="edit-field" style="margin-top:10px"><span>MY NOTES</span><input data-edit="personalNote" value="' + esc(c.personalNote || '') + '" placeholder="Farm route, team role, awakening target&hellip;"></div>' +
-    '<div class="modal-actions" style="margin-top:14px"><button type="button" class="btn btn-primary" data-save-detail>Save progress</button><button type="button" class="danger-btn" data-remove-card>Remove from box</button></div>' +
+    '<div class="edit-field" style="margin-top:10px"><span>My notes</span><input data-edit="personalNote" value="' + esc(c.personalNote || '') + '" placeholder="Farm route, team role, awakening target&hellip;"></div>' +
+    '<div class="modal-actions" style="margin-top:14px"><button type="button" class="btn btn-primary" data-save-detail>Save progress</button><button type="button" class="danger-btn" data-remove-card>Remove from box</button></div>') +
   '</div>';
 
   var buildCompatTags = function (items, kind) {
@@ -1343,16 +1278,16 @@ function renderDetails(opts) {
         : [];
       var bonus = kind === 'link' && typeof getLinkSkillBonus === 'function' ? getLinkSkillBonus(item) : null;
       var countChip = partners.length ? '<b class="tag-partner-count tabular">' + partners.length + '</b>' : '';
-      return '<button type="button" class="tag tag-compat-trigger' + (partners.length ? ' has-partners' : '') + '" data-compat-kind="' + esc(kind) + '" data-compat-val="' + esc(item) + '"' + (bonus && bonus.label ? ' title="' + esc(bonus.label) + ' — hover to view box partners"' : ' title="Hover to view compatible box units"') + '>' +
+      return '<button type="button" class="tag tag-compat-trigger' + (partners.length ? ' has-partners' : '') + '" data-compat-kind="' + esc(kind) + '" data-compat-val="' + esc(item) + '"' + (bonus && bonus.label ? ' title="' + esc(bonus.label) + '"' : '') + '>' +
         '<span>' + esc(item) + '</span>' + countChip +
       '</button>';
     }).join('');
   };
 
   var categoriesPanel = '<div class="detail-tab-content ' + (detailTab === 'categories' ? 'active' : '') + '" data-detail-panel="categories">' +
-    '<div class="compat-hint-banner">Hover or focus any <b>Link Skill</b> or <b>Category</b> to inspect compatible cards in your box and shared link ratios.</div>' +
-    '<div class="kit-block"><h3>LINK SKILLS</h3><div class="tag-cloud">' + buildCompatTags(c.links || [], 'link') + '</div></div>' +
-    '<div class="kit-block" style="margin-top:12px"><h3>CATEGORIES</h3><div class="tag-cloud">' + buildCompatTags(c.categories || [], 'category') + '</div></div>' +
+    '<div class="compat-hint-banner">Pick a link or category to see which of your cards share it.</div>' +
+    '<div class="kit-block"><h3>Link skills</h3><div class="tag-cloud">' + buildCompatTags(c.links || [], 'link') + '</div></div>' +
+    '<div class="kit-block" style="margin-top:12px"><h3>Categories</h3><div class="tag-cloud">' + buildCompatTags(c.categories || [], 'category') + '</div></div>' +
   '</div>';
 
   content.innerHTML = tabsNav + overviewPanel + kitPanel + progressPanel + categoriesPanel;
@@ -1395,7 +1330,7 @@ function renderDetails(opts) {
       if (typeof renderTeam === 'function') renderTeam();
       if (typeof activeView !== 'undefined' && activeView === 'training' && typeof renderTraining === 'function') renderTraining();
       renderDetails({ preserveScroll: true });
-      if (typeof toast === 'function') toast(c.useAltArt ? 'Switched to Alternate Art.' : 'Switched to Standard Art.', 'ok');
+      if (typeof toast === 'function') toast(c.useAltArt ? 'Alternate art on.' : 'Alternate art off.', 'ok');
     };
   });
 
@@ -1441,6 +1376,13 @@ function renderDetails(opts) {
   if (saveBtn) {
     saveBtn.onclick = function () {
       saveDetail(content);
+    };
+  }
+  var addBtn = $('[data-add-card]', content);
+  if (addBtn) {
+    addBtn.onclick = function () {
+      addOwned(c);
+      renderDetails();
     };
   }
   var rmBtn = $('[data-remove-card]', content);
@@ -1527,19 +1469,19 @@ function getSlotComparisonPartner(slotKey) {
 function getSlotDisplayMeta(slotKey) {
   var isClash = state.teamMode === 'clash';
   var map = {
-    '0': { label: 'LEADER', title: 'Leader (Rotation 1 · Slot 1)', tone: 'leader' },
-    '1': { label: 'SLOT 2', title: 'Rotation 1 · Slot 2', tone: 'rot1' },
-    '4': { label: 'SLOT 3', title: 'Floater 1 (Rotation 1 · Slot 3)', tone: 'floater' },
-    '5': { label: 'SLOT 3', title: 'Floater 2 (Center Floater)', tone: 'floater' },
+    '0': { label: 'Leader', title: 'Leader (Rotation 1 · Slot 1)', tone: 'leader' },
+    '1': { label: 'Slot 2', title: 'Rotation 1 · Slot 2', tone: 'rot1' },
+    '4': { label: 'Floater', title: 'Floater, rotation 1', tone: 'floater' },
+    '5': { label: 'Floater', title: 'Floater 2 (Center Floater)', tone: 'floater' },
     'lead2': {
-      label: isClash ? 'SUB LEADER' : 'FRIEND',
+      label: isClash ? 'Sub-leader' : 'Friend',
       title: isClash ? 'Sub-Leader (Rotation 2 · Slot 1)' : 'Friend Leader (Rotation 2 · Slot 1)',
       tone: isClash ? 'sublead' : 'friend'
     },
-    '2': { label: 'SLOT 2', title: 'Rotation 2 · Slot 2', tone: 'rot2' },
-    '3': { label: 'SLOT 3', title: 'Floater 3 (Rotation 2 · Slot 3)', tone: 'floater' }
+    '2': { label: 'Slot 2', title: 'Rotation 2 · Slot 2', tone: 'rot2' },
+    '3': { label: 'Floater', title: 'Floater, rotation 2', tone: 'floater' }
   };
-  return map[String(slotKey)] || { label: 'SLOT', title: 'Team Slot', tone: 'rot1' };
+  return map[String(slotKey)] || { label: 'Slot', title: 'Team Slot', tone: 'rot1' };
 }
 
 function formatBuffPct(n) {
@@ -1566,12 +1508,12 @@ function slotTileHtml(slotKey, card, leaderCard, secondLeadCard) {
   var actionBtns = '';
   if (card) {
     actionBtns = '<div class="tb-slot-actions" draggable="false">' +
-      '<button type="button" class="tb-slot-ico" draggable="false" data-inspect-key="' + esc(kStr) + '" title="Inspect character dossier" aria-label="Inspect ' + esc(card.name) + '">ⓘ</button>' +
+      '<button type="button" class="tb-slot-ico" draggable="false" data-inspect-key="' + esc(kStr) + '" title="Open card" aria-label="Open ' + esc(card.name) + '">' + icon('info') + '</button>' +
       (movable
-        ? '<button type="button" class="tb-slot-ico' + (isSwapSrc ? ' active' : '') + '" draggable="false" data-swap-key="' + esc(kStr) + '" title="Swap slot position" aria-label="Swap ' + esc(card.name) + '">⇄</button>'
+        ? '<button type="button" class="tb-slot-ico' + (isSwapSrc ? ' active' : '') + '" draggable="false" data-swap-key="' + esc(kStr) + '" title="Swap position" aria-label="Swap ' + esc(card.name) + '">' + icon('swap') + '</button>'
         : '') +
       '<button type="button" class="tb-slot-ico is-danger" draggable="false" data-remove-key="' + esc(kStr) + '" title="Remove from slot" aria-label="Remove ' + esc(card.name) + '">' +
-        '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 4.2h11M6 4.2V2.7h4v1.5M4.4 4.2l.7 9h5.8l.7-9"/></svg>' +
+        icon('x') +
       '</button>' +
     '</div>';
   }
@@ -1579,11 +1521,11 @@ function slotTileHtml(slotKey, card, leaderCard, secondLeadCard) {
   var bodyHtml = '';
   if (!card) {
     bodyHtml = '<div role="button" tabindex="0" class="tb-slot-pick tb-slot-empty" data-pick-slot="' + esc(kStr) + '" aria-label="Choose unit for ' + esc(meta.title) + '">' +
-      '<span class="tb-empty-plus">＋</span>' +
+      '<span class="tb-empty-plus">' + icon('plus') + '</span>' +
       '<span class="tb-empty-copy">' + (swapReady ? 'Drop here' : 'Choose unit') + '</span>' +
     '</div>';
   } else {
-    bodyHtml = '<div role="button" tabindex="0" class="tb-slot-pick tb-slot-card-btn" data-pick-slot="' + esc(kStr) + '" aria-label="' + esc(card.name) + ' in ' + esc(meta.title) + '" title="' + esc(card.name) + (canDrag ? ' — drag to move slot or click to change' : ' — click to change unit') + '">' +
+    bodyHtml = '<div role="button" tabindex="0" class="tb-slot-pick tb-slot-card-btn" data-pick-slot="' + esc(kStr) + '" aria-label="' + esc(card.name) + ' in ' + esc(meta.title) + '" title="' + esc(card.name) + (canDrag ? '. Drag to move, click to change.' : '. Click to change.') + '">' +
       '<div class="tb-card-frame type-' + esc(type.toLowerCase() || 'int') + ' rarity-' + esc(rarity.toLowerCase()) + '">' +
         art(card, 'tb-unit-art') +
         '<span class="tb-crest-top-right">' +
@@ -1595,7 +1537,7 @@ function slotTileHtml(slotKey, card, leaderCard, secondLeadCard) {
         (card.useAltArt && card.altArt && card.altArt.id ? '<span class="tb-crest-alt">ALT</span>' : '') +
       '</div>' +
       '<div class="tb-buff-strip cov-' + esc(buffs.coverage) + '">' +
-        '<div><span>KI</span><b class="tabular">+' + buffs.ki + '</b></div>' +
+        '<div><span>Ki</span><b class="tabular">+' + buffs.ki + '</b></div>' +
         '<div><span>HP</span><b class="tabular">' + formatBuffPct(buffs.hp) + '</b></div>' +
         '<div><span>ATK</span><b class="tabular">' + formatBuffPct(buffs.atk) + '</b></div>' +
         '<div><span>DEF</span><b class="tabular">' + formatBuffPct(buffs.def) + '</b></div>' +
@@ -1616,13 +1558,10 @@ function supportMemoryTileHtml() {
   var mem = state.supportMemory && state.supportMemory.name ? state.supportMemory : null;
   if (!mem) {
     return '<div class="tb-slot tone-memory tb-memory-tile">' +
-      '<div class="tb-slot-head"><span class="tb-slot-role">SUPPORT MEMORY</span></div>' +
+      '<div class="tb-slot-head"><span class="tb-slot-role">Support memory</span></div>' +
       '<button type="button" class="tb-memory-empty" id="tb-memory-slot-btn">' +
         '<span class="tb-film-icon" aria-hidden="true">' +
-          '<svg viewBox="0 0 28 24" width="28" height="24" fill="none" stroke="currentColor" stroke-width="1.6">' +
-            '<rect x="2" y="3" width="24" height="18" rx="2.5"/>' +
-            '<path d="M7 3v18M21 3v18M2 9h5M2 15h5M21 9h5M21 15h5M7 12h14"/>' +
-          '</svg>' +
+          icon('film') +
         '</span>' +
         '<span class="tb-memory-choose">Choose memory</span>' +
       '</button>' +
@@ -1631,15 +1570,15 @@ function supportMemoryTileHtml() {
   var color = String(mem.filmColor || 'yellow').toLowerCase();
   return '<div class="tb-slot tone-memory tb-memory-tile has-memory film-' + esc(color) + '">' +
     '<div class="tb-slot-head">' +
-      '<span class="tb-slot-role">SUPPORT MEMORY</span>' +
+      '<span class="tb-slot-role">Support memory</span>' +
       '<div class="tb-slot-actions">' +
-        '<button type="button" class="tb-slot-ico is-danger" id="tb-memory-clear-btn" title="Remove Support Memory" aria-label="Remove Support Memory">×</button>' +
+        '<button type="button" class="tb-slot-ico is-danger" id="tb-memory-clear-btn" title="Remove Support Memory" aria-label="Remove Support Memory">' + icon('x') + '</button>' +
       '</div>' +
     '</div>' +
     '<button type="button" class="tb-memory-card" id="tb-memory-slot-btn" title="' + esc(mem.effect || '') + '">' +
       '<div class="tb-memory-film-row">' +
-        '<span class="tb-film-tag film-' + esc(color) + '">' + esc(color.toUpperCase()) + ' FILM</span>' +
-        '<span class="tb-film-cost tabular">' + esc(mem.filmCost || 100) + ' Film</span>' +
+        '<span class="tb-film-tag film-' + esc(color) + '">' + esc(color) + ' film</span>' +
+        '<span class="tb-film-cost tabular">' + 'Cost ' + esc(mem.filmCost || 100) + '</span>' +
       '</div>' +
       '<b class="tb-memory-name">' + esc(mem.name) + '</b>' +
       '<small class="tb-memory-effect">' + esc(mem.effect || mem.condition || '') + '</small>' +
@@ -1785,12 +1724,11 @@ function drawRotationSvgLines() {
     var syn = computePairSynergy(uA, uB);
     var isFocus = activeEdge === edge.key;
 
-    var stroke = edge.lane === 'rot1' ? '#63a8ff' : '#b48cff';
-    if (isFocus) stroke = '#ffd86b';
+    var stroke = isFocus ? 'var(--radar)' : (edge.lane === 'rot1' ? 'var(--lane-1)' : 'var(--lane-2)');
     var sw = isFocus ? 2.8 : (syn.totalLinks >= 5 ? 2.2 : 1.7);
     var opacity = isFocus ? '1' : (syn.totalLinks === 0 ? '0.35' : '0.82');
 
-    linesHtml += '<line x1="' + Math.round(p1.x) + '" y1="' + Math.round(p1.y) + '" x2="' + Math.round(p2.x) + '" y2="' + Math.round(p2.y) + '" stroke="' + stroke + '" stroke-width="' + sw + '" opacity="' + opacity + '"/>';
+    linesHtml += '<line x1="' + Math.round(p1.x) + '" y1="' + Math.round(p1.y) + '" x2="' + Math.round(p2.x) + '" y2="' + Math.round(p2.y) + '" style="stroke:' + stroke + '" stroke-width="' + sw + '" opacity="' + opacity + '"/>';
 
     var bx = Math.round(p1.x + (p2.x - p1.x) * edge.badgeT);
     var by = Math.round(p1.y + (p2.y - p1.y) * edge.badgeT);
@@ -1814,7 +1752,7 @@ if (typeof window !== 'undefined' && !window._senzuRotationResizeBound) {
 
 function renderInspectorOverview(slotsMap, breakdown) {
   var isClash = state.teamMode === 'clash';
-  var secondRoleLabel = isClash ? 'Sub Leader' : 'Friend';
+  var secondRoleLabel = isClash ? 'Sub-leader' : 'Friend';
   var ordered = [slotsMap.r1s1, slotsMap.r1s2, slotsMap.f1, slotsMap.f2, slotsMap.r2s1, slotsMap.r2s2, slotsMap.f3].filter(Boolean);
   var totalCost = ordered.reduce(function (sum, u) { return sum + Number(u.cost || 0); }, 0);
   var filledCount = ordered.length;
@@ -1859,7 +1797,7 @@ function renderInspectorOverview(slotsMap, breakdown) {
       '<button type="button" class="tb-lead-toggle" data-lead-accordion="' + esc(key) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">' +
         art(card, 'tb-lead-thumb') +
         '<div class="tb-lead-copy"><small>' + esc(label) + '</small><b>' + esc(card.name) + '</b></div>' +
-        '<span class="tb-lead-frac tabular' + (coveredCount < filledCount ? ' is-warn' : ' is-full') + '">' + coveredCount + '/' + filledCount + ' ▾</span>' +
+        '<span class="tb-lead-frac tabular' + (coveredCount < filledCount ? ' is-warn' : ' is-full') + '">' + coveredCount + '/' + filledCount + '</span>' + icon('chevron-down') + '' +
       '</button>' +
       (isOpen ? '<div class="tb-lead-body"><p>' + esc(skillTxt || 'No leader skill text stored on this record.') + '</p>' + uncoveredHtml + '</div>' : '') +
     '</div>';
@@ -1868,7 +1806,7 @@ function renderInspectorOverview(slotsMap, breakdown) {
   var memHtml = '';
   if (state.supportMemory && state.supportMemory.name) {
     memHtml = '<div class="tb-mem-summary">' +
-      '<span>SUPPORT MEMORY</span>' +
+      '<span>Support memory</span>' +
       '<div><b>' + esc(state.supportMemory.name) + '</b><small>' + esc(state.supportMemory.effect || '') + '</small></div>' +
     '</div>';
   }
@@ -1878,12 +1816,12 @@ function renderInspectorOverview(slotsMap, breakdown) {
 
   return '<div class="tb-ov-stack">' +
     '<section class="tb-ov-section">' +
-      '<h3>Team Summary</h3>' +
+      '<h3>Team</h3>' +
       '<div class="tb-summary-pair">' +
         '<div class="tb-metric-box">' +
           '<small>Team cost</small>' +
           '<strong class="tabular">' + totalCost + '</strong>' +
-          '<span>' + (isClash ? 'Includes Sub-Leader' : 'Includes Friend') + '</span>' +
+          '<span>' + (isClash ? 'including the sub-leader' : 'including the friend') + '</span>' +
         '</div>' +
         '<div class="tb-metric-box">' +
           '<small>Cards</small>' +
@@ -1891,12 +1829,12 @@ function renderInspectorOverview(slotsMap, breakdown) {
           '<div class="tb-progress-track"><i style="width:' + pctCards + '%"></i></div>' +
         '</div>' +
       '</div>' +
-      (rarityChips ? '<div class="tb-sub-block"><span class="tb-micro-kicker">RARITY</span><div class="tb-chips-row">' + rarityChips + '</div></div>' : '') +
-      (typeChips ? '<div class="tb-sub-block"><span class="tb-micro-kicker">TYPE</span><div class="tb-chips-row">' + typeChips + '</div></div>' : '') +
+      (rarityChips ? '<div class="tb-sub-block"><span class="tb-micro-kicker">Rarity</span><div class="tb-chips-row">' + rarityChips + '</div></div>' : '') +
+      (typeChips ? '<div class="tb-sub-block"><span class="tb-micro-kicker">Type</span><div class="tb-chips-row">' + typeChips + '</div></div>' : '') +
       memHtml +
     '</section>' +
     '<section class="tb-ov-section">' +
-      '<h3>Leader Skills</h3>' +
+      '<h3>Leader skills</h3>' +
       '<div class="tb-lead-list">' +
         leaderRowHtml('leader', 'Leader', slotsMap.r1s1, breakdown.leaderCoveredCount, breakdown.uncoveredByLeader) +
         leaderRowHtml('second', secondRoleLabel, slotsMap.r2s1, breakdown.secondCoveredCount, breakdown.uncoveredBySecond) +
@@ -1911,7 +1849,7 @@ function renderInspectorOverview(slotsMap, breakdown) {
           '<div class="tb-progress-track is-gold"><i style="width:' + breakdown.totalScore + '%"></i></div>' +
         '</div>' +
         '<div class="tb-syn-sub">' +
-          '<div><span>Leader Skills</span><b class="tabular">' + breakdown.leaderScore + '/70</b></div>' +
+          '<div><span>Leader skills</span><b class="tabular">' + breakdown.leaderScore + '/70</b></div>' +
           '<div class="tb-mini-bar"><i style="width:' + leaderPct + '%"></i></div>' +
           '<div><span>Rotation links</span><b class="tabular">' + breakdown.linkScore + '/30</b></div>' +
           '<div class="tb-mini-bar is-blue"><i style="width:' + linkPct + '%"></i></div>' +
@@ -1968,14 +1906,14 @@ function renderInspectorRotations(slotsMap) {
   '</div>';
 
   if (!hasAny) {
-    return toggleBtn + '<div class="synergy-empty">Add units to the 3×3 board to preview all 6 rotation turn combinations.</div>';
+    return toggleBtn + '<div class="synergy-empty">Fill some slots to see all six turn line-ups.</div>';
   }
 
   return toggleBtn + '<div class="tb-rot-list">' + turns.map(function (turn) {
     var rotTone = turn.rotation === 'ROTATION 1' ? 'is-rot1' : 'is-rot2';
     var u0 = turn.slots[0], u1 = turn.slots[1], u2 = turn.slots[2];
     return '<div class="tb-rot-card">' +
-      '<div class="tb-rot-head"><span class="' + rotTone + '">' + esc(turn.rotation) + '</span><span class="tb-rot-floater">' + esc(turn.floaterLabel) + '</span></div>' +
+      '<div class="tb-rot-head"><span class="' + rotTone + '">' + esc(turn.rotation === 'ROTATION 1' ? 'Rotation 1' : 'Rotation 2') + '</span><span class="tb-rot-floater">' + esc(turn.floaterLabel.replace('FLOATER', 'Floater')) + '</span></div>' +
       '<div class="tb-rot-row">' +
         miniRotationUnitHtml(u0) +
         miniBridgeHtml(turn.pair12, (u0 ? u0.name : 'Slot 1') + ' ↔ ' + (u1 ? u1.name : 'Slot 2')) +
@@ -1990,7 +1928,7 @@ function renderInspectorRotations(slotsMap) {
 function renderInspectorLinks(slotsMap) {
   var ordered = [slotsMap.r1s1, slotsMap.r1s2, slotsMap.f1, slotsMap.f2, slotsMap.r2s1, slotsMap.r2s2, slotsMap.f3].filter(Boolean);
   if (!ordered.length) {
-    return '<div class="synergy-empty">Add units to inspect shared Link Skills across your squad.</div>';
+    return '<div class="synergy-empty">Fill some slots to see which links they share.</div>';
   }
   var groups = {};
   ordered.forEach(function (u) {
@@ -2010,7 +1948,7 @@ function renderInspectorLinks(slotsMap) {
     .sort(function (a, b) { return (b.units.length - a.units.length) || a.name.localeCompare(b.name); });
 
   if (!activeList.length) {
-    return '<div class="synergy-empty">No Link Skills are shared by 2 or more units on this team yet.</div>';
+    return '<div class="synergy-empty">No two cards on this team share a link skill.</div>';
   }
 
   return '<div class="tb-group-list">' + activeList.map(function (g) {
@@ -2038,7 +1976,7 @@ function renderInspectorLinks(slotsMap) {
 function renderInspectorCategories(slotsMap) {
   var ordered = [slotsMap.r1s1, slotsMap.r1s2, slotsMap.f1, slotsMap.f2, slotsMap.r2s1, slotsMap.r2s2, slotsMap.f3].filter(Boolean);
   if (!ordered.length) {
-    return '<div class="synergy-empty">Add units to inspect shared Category overlap across your team.</div>';
+    return '<div class="synergy-empty">Fill some slots to see which categories they share.</div>';
   }
   var groups = {};
   ordered.forEach(function (u) {
@@ -2057,7 +1995,7 @@ function renderInspectorCategories(slotsMap) {
     .sort(function (a, b) { return (b.units.length - a.units.length) || a.name.localeCompare(b.name); });
 
   if (!list.length) {
-    return '<div class="synergy-empty">No Category tags found on the current team cards.</div>';
+    return '<div class="synergy-empty">These cards have no category data yet. Load the card catalog from the Box page.</div>';
   }
 
   return '<div class="tb-group-list">' + list.map(function (g) {
@@ -2114,16 +2052,16 @@ function openSlotPickerModal(slotKey) {
 
   var bodyHtml = '<div class="tb-picker-modal">' +
     (partner
-      ? '<div class="tb-picker-partner">' + art(partner, 'tb-picker-partner-art') + '<div><small>LINK PARTNER PREVIEW</small><b>' + esc(partner.name) + '</b></div><span class="tb-picker-partner-note">Units sorted by shared links</span></div>'
+      ? '<div class="tb-picker-partner">' + art(partner, 'tb-picker-partner-art') + '<div><b>Sorted by links shared with ' + esc(partner.name) + '</b></div></div>'
       : '') +
     '<div class="tb-picker-controls">' +
-      '<input id="tb-modal-picker-search" type="search" placeholder="' + (isStandardFriend ? 'Search your box or catalog…' : 'Search your Character Box…') + '" aria-label="Search units">' +
+      '<input id="tb-modal-picker-search" type="search" placeholder="' + (isStandardFriend ? 'Search your box and the catalog' : 'Search your box') + '" aria-label="Search units">' +
       '<select id="tb-modal-picker-type" aria-label="Filter by type"><option value="">All types</option><option>AGL</option><option>TEQ</option><option>INT</option><option>STR</option><option>PHY</option></select>' +
       '<select id="tb-modal-picker-cat" aria-label="Filter by category"><option value="">Any category</option>' + allCats.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') + '</select>' +
     '</div>' +
     (isStandardFriend
-      ? '<div class="tb-picker-scope-row"><button type="button" class="filter-chip active" data-picker-scope="all">Box + Catalog</button><button type="button" class="filter-chip" data-picker-scope="box">Your Box Only</button></div>'
-      : '<div class="tb-picker-scope-row"><button type="button" class="filter-chip" id="tb-picker-leaders-only">Has Leader Skill</button><span class="tb-picker-count tabular" id="tb-modal-picker-count"></span></div>') +
+      ? '<div class="tb-picker-scope-row"><button type="button" class="filter-chip active" data-picker-scope="all">Box and catalog</button><button type="button" class="filter-chip" data-picker-scope="box">My box only</button></div>'
+      : '<div class="tb-picker-scope-row"><button type="button" class="filter-chip" id="tb-picker-leaders-only">Has a leader skill</button><span class="tb-picker-count tabular" id="tb-modal-picker-count"></span></div>') +
     '<div class="tb-picker-results" id="tb-modal-picker-list"></div>' +
     '<div class="modal-actions">' +
       (slotIdByKey(kStr) ? '<button type="button" class="btn btn-quiet" id="tb-modal-clear-slot">Clear slot</button>' : '') +
@@ -2131,7 +2069,7 @@ function openSlotPickerModal(slotKey) {
     '</div>' +
   '</div>';
 
-  showModal(meta.title, 'TEAM BUILDER / SLOT SELECTOR', bodyHtml, true);
+  showModal(meta.title, '', bodyHtml, true);
 
   function paint() {
     var listEl = $('#tb-modal-picker-list');
@@ -2188,16 +2126,16 @@ function openSlotPickerModal(slotKey) {
       if (partner && cid !== String(partner.id) && typeof computePairSynergy === 'function') {
         var syn = computePairSynergy(c, partner);
         var synCls = syn.totalLinks >= 4 ? 'is-high' : (syn.totalLinks >= 2 ? 'is-mid' : '');
-        synHtml = '<span class="picker-link-badge tabular ' + synCls + '" title="' + syn.totalLinks + ' shared links with ' + esc(partner.name) + '">' + syn.totalLinks + 'L</span>';
+        synHtml = '<span class="picker-link-badge tabular ' + synCls + '" title="' + syn.totalLinks + ' shared links with ' + esc(partner.name) + '">' + syn.totalLinks + (syn.totalLinks === 1 ? ' link' : ' links') + '</span>';
       }
       var statusLabel = isCurrent ? 'Current' : (inOtherSlot ? 'In team' : 'Select');
       return '<button type="button" class="search-result picker-unit' + (isCurrent ? ' is-current' : '') + (inOtherSlot ? ' in-team' : '') + '" data-pick-card="' + esc(cid) + '"' + (inOtherSlot ? ' disabled' : '') + '>' +
         art(c, 'picker-thumb') +
-        '<span class="picker-copy"><b>' + esc(c.name) + '</b><small>' + esc(c.title || '') + ' · ' + esc(c.rarity || 'UR') + ' ' + esc(c.type || '') + (c.cost ? ' · Cost ' + c.cost : '') + '</small></span>' +
+        '<span class="picker-copy"><b>' + esc(c.name) + '</b><small>' + esc(c.title || '') + ' · ' + esc(c.rarity || 'UR') + ' ' + esc(c.type || '') + (c.cost ? ' · cost ' + c.cost : '') + '</small></span>' +
         synHtml +
         '<span class="picker-plus">' + statusLabel + '</span>' +
       '</button>';
-    }).join('') || '<div class="synergy-empty">' + (state.box.length ? 'No matching units found.' : 'Your Character Box is empty. Add characters in Character Box first.') + '</div>';
+    }).join('') || '<div class="synergy-empty">' + (state.box.length ? 'No cards match.' : 'Your box is empty. Add cards on the Box page first.') + '</div>';
 
     $$('[data-pick-card]', listEl).forEach(function (btn) {
       btn.onclick = function () {
@@ -2209,7 +2147,7 @@ function openSlotPickerModal(slotKey) {
         renderTeam();
         renderBox();
         closeModal();
-        toast('Unit assigned to ' + meta.label + '.', 'ok');
+        toast((cardFromState(cid) || {}).name + ' placed in ' + meta.label.toLowerCase() + '.', 'ok');
       };
     });
   }
@@ -2262,7 +2200,7 @@ function openSupportMemoryModal() {
 
   var bodyHtml = '<div class="tb-memory-modal">' +
     '<div class="tb-picker-controls">' +
-      '<input id="tb-mem-search" type="search" placeholder="Search Support Memories or categories…">' +
+      '<input id="tb-mem-search" type="search" placeholder="Search memories or categories">' +
       '<div class="tb-film-filters">' +
         '<button type="button" class="filter-chip active" data-film-filter="">All</button>' +
         '<button type="button" class="filter-chip" data-film-filter="yellow">Yellow</button>' +
@@ -2273,22 +2211,22 @@ function openSupportMemoryModal() {
       '</div>' +
     '</div>' +
     '<div class="tb-mem-list" id="tb-mem-list"></div>' +
-    '<details class="tb-custom-mem-details"><summary>+ Create custom Support Memory</summary>' +
+    '<details class="tb-custom-mem-details"><summary>Add your own memory</summary>' +
       '<div class="tb-custom-mem-form">' +
         '<input id="tb-cm-name" placeholder="Memory name (e.g. Father-Son Kamehameha)">' +
         '<select id="tb-cm-film"><option value="yellow">Yellow Film</option><option value="red">Red Film</option><option value="blue">Blue Film</option><option value="green">Green Film</option><option value="orange">Orange Film</option></select>' +
         '<input id="tb-cm-cost" type="number" min="50" max="500" value="150" placeholder="Film cost">' +
         '<input id="tb-cm-effect" placeholder="Effect text (e.g. Allies ATK & DEF +15% for 2 turns)">' +
-        '<button type="button" class="btn btn-primary" id="tb-cm-save">Equip custom memory</button>' +
+        '<button type="button" class="btn btn-primary" id="tb-cm-save">Equip</button>' +
       '</div>' +
     '</details>' +
     '<div class="modal-actions">' +
-      (state.supportMemory ? '<button type="button" class="btn btn-quiet" id="tb-mem-clear">Clear Support Memory</button>' : '') +
+      (state.supportMemory ? '<button type="button" class="btn btn-quiet" id="tb-mem-clear">Remove memory</button>' : '') +
       '<button type="button" class="btn btn-quiet" data-close>Close</button>' +
     '</div>' +
   '</div>';
 
-  showModal('Choose Support Memory', 'TEAM BUILDER / SUPPORT MEMORY', bodyHtml, true);
+  showModal('Choose Support Memory', '', bodyHtml, true);
 
   function paint() {
     var listEl = $('#tb-mem-list');
@@ -2302,12 +2240,12 @@ function openSupportMemoryModal() {
     listEl.innerHTML = shown.map(function (m) {
       var active = state.supportMemory && state.supportMemory.id === m.id;
       return '<button type="button" class="tb-mem-option film-' + esc(m.filmColor) + (active ? ' active' : '') + '" data-choose-mem="' + esc(m.id) + '">' +
-        '<div class="tb-mem-opt-head"><span class="tb-film-tag film-' + esc(m.filmColor) + '">' + esc(String(m.filmColor).toUpperCase()) + ' FILM</span><span class="tb-film-cost tabular">' + esc(m.filmCost) + ' Film</span></div>' +
+        '<div class="tb-mem-opt-head"><span class="tb-film-tag film-' + esc(m.filmColor) + '">' + esc(m.filmColor) + ' film</span><span class="tb-film-cost tabular">' + 'Cost ' + esc(m.filmCost) + '</span></div>' +
         '<b>' + esc(m.name) + '</b>' +
         '<small class="tb-mem-cond">' + esc(m.condition) + '</small>' +
         '<p>' + esc(m.effect) + '</p>' +
       '</button>';
-    }).join('') || '<div class="synergy-empty">No matching Support Memories found. Try creating a custom entry below.</div>';
+    }).join('') || '<div class="synergy-empty">No memories match. You can add your own below.</div>';
 
     $$('[data-choose-mem]', listEl).forEach(function (btn) {
       btn.onclick = function () {
@@ -2317,7 +2255,7 @@ function openSupportMemoryModal() {
         save();
         renderTeam();
         closeModal();
-        toast('Equipped Support Memory: ' + chosen.name, 'ok');
+        toast(chosen.name + ' equipped.', 'ok');
       };
     });
   }
@@ -2347,7 +2285,7 @@ function openSupportMemoryModal() {
       save();
       renderTeam();
       closeModal();
-      toast('Equipped custom Support Memory.', 'ok');
+      toast(name + ' equipped.', 'ok');
     };
   }
   if ($('#tb-mem-clear')) {
@@ -2365,11 +2303,11 @@ function openMyTeamsModal() {
   function buildHtml() {
     var saved = Array.isArray(state.savedTeams) ? state.savedTeams : [];
     if (!saved.length) {
-      return '<div class="synergy-empty">No saved teams yet. Build your squad on the 3×3 board and click <b>Save</b>.</div>' +
+      return '<div class="synergy-empty">No saved teams yet. Fill the board, then press Save.</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-quiet" data-close>Close</button></div>';
     }
     var rows = saved.map(function (t, idx) {
-      var modeLabel = t.teamMode === 'clash' ? 'ULTIMATE CLASH' : 'STANDARD';
+      var modeLabel = t.teamMode === 'clash' ? 'Ultimate Clash' : 'Standard';
       var ids = (t.team || []).slice(0, 6);
       var secondId = t.teamMode === 'clash' ? t.subLeader : t.friend;
       var portraitIds = [ids[0], ids[1], ids[4], ids[5], secondId, ids[2], ids[3]];
@@ -2394,7 +2332,7 @@ function openMyTeamsModal() {
   }
 
   function paint() {
-    showModal('My Saved Teams', 'TEAM BUILDER / SAVED FORMATIONS', buildHtml(), true);
+    showModal('Saved teams', '', buildHtml(), true);
     var root = $('#modal-root');
     $$('[data-modal-load-team]', root).forEach(function (btn) {
       btn.onclick = function () {
@@ -2429,8 +2367,10 @@ function openMyTeamsModal() {
     });
     $$('[data-modal-del-team]', root).forEach(function (btn) {
       btn.onclick = function () {
-        state.savedTeams.splice(Number(btn.dataset.modalDelTeam), 1);
-        save();
+        var idx = Number(btn.dataset.modalDelTeam);
+        withUndo('Deleted ' + (state.savedTeams[idx].name || 'team') + '.', function () {
+          state.savedTeams.splice(idx, 1);
+        });
         renderSavedTeams();
         paint();
       };
@@ -2443,7 +2383,7 @@ function renderSavedTeams() {
   var btn = $('#team-my-teams');
   var saved = Array.isArray(state.savedTeams) ? state.savedTeams : [];
   if (btn) {
-    btn.textContent = saved.length ? 'My Teams (' + saved.length + ')' : 'My Teams';
+    btn.textContent = saved.length ? 'Saved teams (' + saved.length + ')' : 'Saved teams';
   }
 }
 
@@ -2472,9 +2412,9 @@ function renderTeam() {
       '<div class="tb-link-tooltip" id="tb-link-tooltip" hidden></div>' +
       '<div class="tb-grid-stage">' +
         '<div class="tb-lane-rails" aria-hidden="true">' +
-          '<div class="tb-rail-label rot1">ROTATION 1</div>' +
+          '<div class="tb-rail-label rot1">Rotation 1</div>' +
           '<div class="tb-rail-spacer"></div>' +
-          '<div class="tb-rail-label rot2">ROTATION 2</div>' +
+          '<div class="tb-rail-label rot2">Rotation 2</div>' +
         '</div>' +
         '<div class="tb-board-3x3">' +
           slotTileHtml('0', slotsMap.r1s1, leader, secondLead) +
@@ -2482,10 +2422,7 @@ function renderTeam() {
           slotTileHtml('4', slotsMap.f1, leader, secondLead) +
           supportMemoryTileHtml() +
           '<div class="tb-center-emblem" aria-hidden="true">' +
-            '<div class="tb-emblem-mark">' +
-              '<span class="tb-emblem-main">SENZU</span>' +
-              '<span class="tb-emblem-sub">COMMAND DECK</span>' +
-            '</div>' +
+            '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46"/><circle cx="50" cy="50" r="30"/><path d="M4 50h92M50 4v92"/><path class="tb-emblem-you" d="M50 41l8 16H42z"/></svg>' +
           '</div>' +
           slotTileHtml('5', slotsMap.f2, leader, secondLead) +
           slotTileHtml('lead2', slotsMap.r2s1, leader, secondLead) +
@@ -2493,7 +2430,7 @@ function renderTeam() {
           slotTileHtml('3', slotsMap.f3, leader, secondLead) +
         '</div>' +
         '<div class="tb-floater-rail" aria-hidden="true">' +
-          '<div class="tb-rail-label floaters">FLOATERS</div>' +
+          '<div class="tb-rail-label floaters">Floaters</div>' +
         '</div>' +
       '</div>';
 

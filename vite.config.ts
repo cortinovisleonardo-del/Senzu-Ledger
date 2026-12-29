@@ -1,5 +1,3 @@
-import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
@@ -14,8 +12,6 @@ const devIntelCache: { global: { data: any; time: number }; jp: { data: any; tim
 export default defineConfig(() => {
   return {
     plugins: [
-      react(),
-      tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -38,25 +34,6 @@ export default defineConfig(() => {
         name: 'senzu-fyi-proxy',
         configureServer(server: any) {
           server.middlewares.use(async (req: any, res: any, next: any) => {
-        if (req.url && req.url.startsWith('/api/fyi-proxy/')) {
-          const id = req.url.split('/api/fyi-proxy/')[1]?.split('?')[0];
-          if (id) {
-            try {
-              const fetchRes = await fetch(`https://dokkan.fyi/characters/${id}`, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-              });
-              let html = await fetchRes.text();
-              res.setHeader('Content-Type', 'text/html; charset=utf-8');
-              res.setHeader('Access-Control-Allow-Origin', '*');
-              res.end(html);
-              return;
-            } catch (e) {
-              res.statusCode = 500;
-              res.end('Proxy error: ' + (e instanceof Error ? e.message : String(e)));
-              return;
-            }
-          }
-        }
         if (req.url && req.url.startsWith('/api/fyi-md/')) {
           const id = req.url.split('/api/fyi-md/')[1]?.split('?')[0];
           if (id && /^\d+$/.test(id)) {
@@ -78,27 +55,6 @@ export default defineConfig(() => {
               res.end('Markdown proxy error: ' + (e instanceof Error ? e.message : String(e)));
               return;
             }
-          }
-        }
-        if (req.url && req.url.startsWith('/api/fyi-api/')) {
-          const subPath = req.url.replace('/api/fyi-api/', '');
-          try {
-            const fetchRes = await fetch(`https://dokkan.fyi/api/${subPath}`, {
-              method: req.method || 'GET',
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-                'Referer': 'https://dokkan.fyi/'
-              }
-            });
-            const data = await fetchRes.text();
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.setHeader('Access-Control-Allow-Origin', '*');
-            res.end(data);
-            return;
-          } catch (e) {
-            res.statusCode = 500;
-            res.end(JSON.stringify({ error: String(e) }));
-            return;
           }
         }
         if (req.url && req.url.startsWith('/api/fyi-search')) {
@@ -236,6 +192,8 @@ export default defineConfig(() => {
             }
 
             const live = await scanLiveIntel({ region, maxEventDetails: 6, maxBannerDetails: 6 });
+            // An empty scan means the sources did not answer. Caching it would hide the next good one.
+            if (![live.events, live.banners, live.news].some((list) => list?.length)) throw new Error('No source returned data');
             devIntelCache[region] = { data: live, time: Date.now() };
 
             res.statusCode = 200;

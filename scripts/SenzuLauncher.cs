@@ -219,16 +219,6 @@ namespace SenzuLauncher
                     WriteBytes(res, 400, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Invalid card ID"));
                     return;
                 }
-                if (path.StartsWith("/api/fyi-proxy/"))
-                {
-                    string id = path.Substring("/api/fyi-proxy/".Length).Trim('/');
-                    if (Regex.IsMatch(id, @"^\d{5,8}$"))
-                    {
-                        string html = HttpGet("https://dokkan.fyi/characters/" + Uri.EscapeDataString(id), "text/html,application/xhtml+xml");
-                        WriteBytes(res, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html));
-                        return;
-                    }
-                }
                 if (path == "/api/fyi-search" || path == "/api/search")
                 {
                     Dictionary<string, string> q = ParseQuery(req.Url != null ? req.Url.Query : "");
@@ -247,6 +237,12 @@ namespace SenzuLauncher
                 }
                 catch { }
             }
+        }
+
+        private static bool IsSenzuLedger(int port)
+        {
+            try { return HttpGet("http://127.0.0.1:" + port + "/", "text/html").Contains("senzu-portable-app"); }
+            catch { return false; }
         }
 
         [STAThread]
@@ -271,6 +267,12 @@ namespace SenzuLauncher
                 catch
                 {
                     try { candidate.Close(); } catch { }
+                    // The box is saved per address, so a second copy on another port would look empty. Reuse the first one.
+                    if (IsSenzuLedger(port))
+                    {
+                        try { Process.Start(new ProcessStartInfo("http://127.0.0.1:" + port + "/") { UseShellExecute = true }); } catch { }
+                        return;
+                    }
                 }
             }
 
