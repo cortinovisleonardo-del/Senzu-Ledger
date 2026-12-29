@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: [index.html, 'public/**', 'scripts/**', .github/workflows/release.yml]
+    paths: [index.html, install.ps1, 'public/**', 'scripts/**', .github/workflows/release.yml]
   workflow_dispatch:
 
 concurrency:
@@ -31,26 +31,55 @@ jobs:
         shell: powershell
         run: |
           ./scripts/Build-Shareable-EXE.ps1 -OutputExePath "$PWD\release\Senzu-Ledger.exe" -PortableHtmlPath "$PWD\release\Senzu-Ledger.html"
-      - name: Start the Windows app and load its page
+      - name: Install over an old copy, move its box, then update by opening the app
         shell: powershell
+        timeout-minutes: 6
         run: |
-          $app = Start-Process release\Senzu-Ledger.exe -PassThru
-          try {
-            $page = $null
-            foreach ($i in 1..20) {
-              Start-Sleep -Seconds 1
-              try { $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/; break } catch { }
-            }
-            if (-not $page -or $page.Content -notmatch 'senzu-portable-app') { throw 'The Windows app did not serve its page.' }
-            $second = Start-Process release\Senzu-Ledger.exe -PassThru
-            if (-not $second.WaitForExit(20000)) { Stop-Process -Id $second.Id -Force; throw 'A second copy did not hand over to the first.' }
-          } finally { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue }
-      - name: Check that the installer parses
-        shell: powershell
-        run: |
-          $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$errors)
-          if ($errors) { throw ($errors | Out-String) }
+          function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; Write-Host "ok: $what" }
+          function WaitFor($what, $test) { foreach ($i in 1..60) { if (& $test) { Write-Host "ok: $what"; return }; Start-Sleep 1 }; throw "FAILED: $what" }
+          $env:SENZU_RELEASES = 'http://127.0.0.1:8099'
+          $dir = "$env:LOCALAPPDATA\Programs\Senzu Ledger"
+          $desktop = [Environment]::GetFolderPath('Desktop'); $documents = [Environment]::GetFolderPath('MyDocuments')
+          npm install --no-save playwright-core@1
+
+          Set-Content fake-version.txt v9.0
+          Start-Process node 'scripts/test-install.mjs serve release/Senzu-Ledger.exe fake-version.txt'
+          New-Item -ItemType Directory -Force "$desktop\SENZU\.SenzuCommandDeck\App", "$documents\Senzu Shareables" | Out-Null
+          Set-Content "$desktop\SENZU\.SenzuCommandDeck\App\index.html" old
+          Set-Content "$desktop\SENZU\my-notes.txt" mine
+          Set-Content "$documents\Senzu Shareables\Senzu-Ledger-Shareable.exe" old
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$desktop\Old Senzu.lnk")
+          $link.TargetPath = "$desktop\SENZU\.SenzuCommandDeck\App\index.html"; $link.Save()
+
+          $install = Start-Process powershell '-NoProfile -Command "Get-Content install.ps1 -Raw | iex"' -PassThru -RedirectStandardOutput install.log -RedirectStandardError install.err
+          WaitFor 'the page that reads the old box is written' { Test-Path "$dir\move-box.html" }
+          Check (Test-Path "$desktop\SENZU\.SenzuCommandDeck") 'the old copy is still there before its box is moved'
+          WaitFor 'the app answers' { try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/).Content -match 'senzu-portable-app' } catch { } }
+          node scripts/test-install.mjs move "$dir\move-box.html" msedge
+          Check ($LASTEXITCODE -eq 0) 'the old box arrives in the new app'
+          WaitFor 'the installer finishes' { $install.HasExited }
+          Get-Content install.log, install.err
+          Check (-not (Test-Path "$desktop\SENZU\.SenzuCommandDeck")) 'the old copy is gone'
+          Check (-not (Test-Path "$documents\Senzu Shareables\Senzu-Ledger-Shareable.exe")) 'the old EXE is gone'
+          Check (-not (Test-Path "$desktop\Old Senzu.lnk")) 'the old shortcut is gone'
+          Check (Test-Path "$desktop\SENZU\my-notes.txt") 'other files next to it are kept'
+          Check (@((New-Object -ComObject Shell.Application).Namespace(10).Items() | Where-Object { $_.Name -like '*SenzuCommandDeck*' }).Count -eq 1) 'the old copy is in the Recycle Bin'
+          Check ((Get-Content "$documents\Senzu Ledger Backups\box-*.json" -Raw | ConvertFrom-Json).box.Count -eq 2) 'the backup holds the box'
+
+          Set-Content fake-version.txt v9.1
+          cmd /c "$env:LOCALAPPDATA\Microsoft\WindowsApps\senzu.cmd"
+          WaitFor 'opening the app installs the new version' { (Get-Content "$dir\version.txt") -eq 'v9.1' }
+          WaitFor 'the new version answers' { try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/).StatusCode -eq 200 } catch { } }
+          WaitFor 'only one copy runs' { @(Get-Process Senzu-Ledger -ErrorAction SilentlyContinue).Count -eq 1 }
+          $running = (Get-Process Senzu-Ledger).Id
+          cmd /c "$env:LOCALAPPDATA\Microsoft\WindowsApps\senzu.cmd"
+          Start-Sleep 6
+          Check (@(Get-Process Senzu-Ledger).Id -eq $running -and @(Get-Process Senzu-Ledger).Count -eq 1) 'opening it again uses the copy that is running'
+
+          Get-Process node | Stop-Process -Force; Stop-Process -Id $running -Force
+          $offline = Start-Process "$dir\Senzu-Ledger.exe" -PassThru
+          WaitFor 'it opens without a connection' { try { (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/).StatusCode -eq 200 } catch { } }
+          Stop-Process -Id $offline.Id -Force
       - uses: actions/upload-artifact@v6
         with:
           name: senzu-ledger
@@ -78,18 +107,14 @@ jobs:
     needs: release
     runs-on: windows-latest
     steps:
-      - name: Install with the line from the README, then update while the app is running
+      - name: Install with the line from the README, twice
         shell: powershell
         run: |
-          $exe = "$env:LOCALAPPDATA\Programs\Senzu Ledger\Senzu-Ledger.exe"
-          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
-          $app = Start-Process $exe -PassThru
-          Start-Sleep -Seconds 5
-          if ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/).Content -notmatch 'senzu-portable-app') { throw 'The installed app did not serve its page.' }
-          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
-          if (-not $app.WaitForExit(5000)) { throw 'The update left the old copy running.' }
-          foreach ($place in 'Programs', 'Desktop') {
-            $link = Join-Path ([Environment]::GetFolderPath($place)) 'Senzu Ledger.lnk'
-            if ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne $exe) { throw "Bad shortcut: $link" }
+          foreach ($i in 1..2) {
+            irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+            Start-Sleep -Seconds 8
+            if ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:43875/).Content -notmatch 'senzu-portable-app') { throw 'The installed app did not serve its page.' }
           }
-          if (Test-Path "$exe.download") { throw 'The download was left behind.' }
+          $version = Get-Content "$env:LOCALAPPDATA\Programs\Senzu Ledger\version.txt"
+          if ($version -ne 'v1.0.${{ github.run_number }}') { throw "Installed $version instead of this release." }
+          if (-not (Get-Command senzu -ErrorAction SilentlyContinue)) { throw 'The senzu command is not on the PATH.' }

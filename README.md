@@ -6,23 +6,27 @@ Track your **Dragon Ball Z: Dokkan Battle** box, build teams, plan training, and
 
 ## Install
 
-**Windows.** Open PowerShell and paste this. It installs the app for your user, adds Start menu and desktop shortcuts, and needs no admin rights. Run it again to update.
+**Windows.** Open PowerShell and paste this once. It needs no admin rights.
 
 ```powershell
 irm https://raw.githubusercontent.com/cortinovisleonardo-del/senzu-ledger/main/install.ps1 | iex
 ```
 
+After that, type `senzu` in any terminal, or use the desktop or Start menu shortcut. Every time it opens, it gets the newest version from GitHub first. Without a connection it opens the version you have.
+
+If it finds an older copy, it moves the saved box into the new app and saves a backup in `Documents\Senzu Ledger Backups`. Only then does it move the old copy to the Recycle Bin. If the old box was in a browser that is not your default one, the installer tells you which file to open there.
+
 **Any computer.** Download [Senzu-Ledger.html](https://github.com/cortinovisleonardo-del/senzu-ledger/releases/latest/download/Senzu-Ledger.html) and open it in a browser. That one file is the whole app. To update, replace it with a new download of the same name in the same folder.
 
 | | Windows app | Single HTML file |
 | :--- | :--- | :--- |
-| Shortcuts and one-command update | Yes | No |
+| Updates itself when opened | Yes | No |
 | Card search on DOKKAN.FYI | Yes | No, use the card catalog |
 | Events and summons | Yes | Yes |
 
-**Moving from an older copy.** Each address or file location has its own saved box. In the old copy choose **Back up and share > Download backup**, then in the new one choose **Import**.
+**Moving a box yourself.** Each address or file location has its own saved box. In the old copy choose **Back up and share > Download backup**, then in the new one choose **Import**.
 
-**Uninstall on Windows.** Delete `%LOCALAPPDATA%\Programs\Senzu Ledger` and the two shortcuts. Your saved box stays in the browser.
+**Uninstall on Windows.** Delete `%LOCALAPPDATA%\Programs\Senzu Ledger`, `%LOCALAPPDATA%\Microsoft\WindowsApps\senzu.cmd` and the two shortcuts. Your saved box stays in the browser.
 
 ## What it does
 

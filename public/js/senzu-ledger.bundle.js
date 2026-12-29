@@ -8481,7 +8481,7 @@ enrichBoxFromCatalog();
 save();
 renderBox();
 if(portableSeedStatus.applied){
-  toast('Loaded '+portableSeedStatus.boxAdded+' character'+(portableSeedStatus.boxAdded===1?'':'s')+' from this shared Senzu file.','ok');
+  toast('Loaded '+portableSeedStatus.boxAdded+' character'+(portableSeedStatus.boxAdded===1?'':'s')+'.','ok');
 }else if(portableSeedStatus.pending&&window.__SENZU_PENDING_PORTABLE_SEED__){
   var pendingSeed=window.__SENZU_PENDING_PORTABLE_SEED__;
   var sb=pendingSeed.seededBoxState||{};
@@ -8489,7 +8489,7 @@ if(portableSeedStatus.applied){
   var banner=document.createElement('div');
   banner.className='data-ribbon portable-seed-banner';
   banner.id='portable-seed-banner';
-  banner.innerHTML='<span><b>This file came with a box.</b> It holds '+seedBox.length+' character'+(seedBox.length===1?'':'s')+(Array.isArray(sb.savedTeams)&&sb.savedTeams.length?' and '+sb.savedTeams.length+' saved team'+(sb.savedTeams.length===1?'':'s'):'')+'. Your own box is untouched so far.</span><span class="seed-banner-actions"><button type="button" class="btn btn-quiet" id="seed-merge-btn">Add the missing cards</button><button type="button" class="btn btn-primary" id="seed-replace-btn">Replace my box</button><button type="button" class="icon-btn" id="seed-dismiss-btn" aria-label="Dismiss">'+icon('x')+'</button></span>';
+  banner.innerHTML='<span><b>Another box came with this page.</b> It holds '+seedBox.length+' character'+(seedBox.length===1?'':'s')+(Array.isArray(sb.savedTeams)&&sb.savedTeams.length?' and '+sb.savedTeams.length+' saved team'+(sb.savedTeams.length===1?'':'s'):'')+'. Your own box is untouched so far.</span><span class="seed-banner-actions"><button type="button" class="btn btn-quiet" id="seed-merge-btn">Add the missing cards</button><button type="button" class="btn btn-primary" id="seed-replace-btn">Replace my box</button><button type="button" class="icon-btn" id="seed-dismiss-btn" aria-label="Dismiss">'+icon('x')+'</button></span>';
   var boxView=$('#view-box');
   if(boxView)boxView.insertBefore(banner,boxView.firstChild);
   var markSeedHandled=function(){
@@ -8512,7 +8512,7 @@ if(portableSeedStatus.applied){
     enrichBoxFromCatalog();
     save();
     renderBox();
-    toast('Merged '+added+' new card'+(added===1?'':'s')+' from shared snapshot.','ok');
+    toast('Merged '+added+' new card'+(added===1?'':'s')+'.','ok');
   };
   $('#seed-replace-btn').onclick=function(){
     withUndo('Shared box loaded.',function(){

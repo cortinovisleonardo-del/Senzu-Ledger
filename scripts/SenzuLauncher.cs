@@ -176,6 +176,139 @@ namespace SenzuLauncher
             }
         }
 
+        // ---- Moving a box from an old copy ----
+        // Old copies kept the box in the browser's storage for file:// pages. Only a file:// page can read that,
+        // so a small one is written here, reads the box, and posts it to this app with a one-time key.
+
+        private static readonly string InstallDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+        private static string moveKey = "";
+
+        private static string WriteMovePage(int port)
+        {
+            moveKey = Guid.NewGuid().ToString("N");
+            string page = @"<!doctype html><meta charset=""utf-8""><title>Senzu Ledger</title>
+<body style=""font:18px system-ui;padding:40px;background:#0d2018;color:#edf4ea"">Moving your box to the new app...
+<form method=""post"" enctype=""text/plain"" accept-charset=""utf-8"" action=""http://127.0.0.1:PORT/move-box?key=KEY""><input type=""hidden"" name=""d""></form>
+<script>
+var out = '';
+try {
+  var s = JSON.parse(localStorage.getItem('senzu-ledger-v1') || 'null');
+  if (s && ((s.box || []).length || (s.savedTeams || []).length)) {
+    var need = {};
+    [s].concat(s.savedTeams || []).forEach(function (t) {
+      (t.team || t.ids || []).concat([t.friend, t.subLeader]).forEach(function (id) { if (id) need[id] = 1; });
+    });
+    s.catalog = (s.catalog || []).filter(function (c) { return c && need[c.id]; });
+    delete s.intelData;
+    s._extras = {};
+    ['senzu-visual-refs-v1', 'senzu-tv-clips-v1'].forEach(function (k) { var v = localStorage.getItem(k); if (v) s._extras[k] = v; });
+    out = JSON.stringify(s);
+  }
+} catch (e) { }
+document.forms[0].d.value = out;
+document.forms[0].submit();
+</script>".Replace("PORT", port.ToString()).Replace("KEY", moveKey);
+            string file = Path.Combine(InstallDir, "move-box.html");
+            File.WriteAllText(file, page, new UTF8Encoding(false));
+            return file;
+        }
+
+        private static void HandleMoveBox(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            string body;
+            using (StreamReader reader = new StreamReader(req.InputStream, Encoding.UTF8)) body = reader.ReadToEnd();
+            string box = body.StartsWith("d=") ? body.Substring(2).Trim() : "";
+            string result = Path.Combine(InstallDir, "move-result.txt");
+
+            if (!box.StartsWith("{"))
+            {
+                File.WriteAllText(result, "none");
+                string none = "<!doctype html><meta charset=\"utf-8\"><title>Senzu Ledger</title><body style=\"font:18px/1.5 system-ui;max-width:640px;padding:40px;background:#0d2018;color:#edf4ea\">" +
+                    "<h1>No old box in this browser</h1><p>If you used the old copy in another browser, open this file there. Your old copy stays until its box is found.</p><p><code>" +
+                    WebUtility.HtmlEncode(Path.Combine(InstallDir, "move-box.html")) + "</code></p><p><a style=\"color:#ffd23f\" href=\"/\">Open Senzu Ledger</a></p>";
+                WriteBytes(res, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(none));
+                return;
+            }
+
+            // The backup file is written first: the installer removes old copies only after it exists.
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Senzu Ledger Backups");
+            Directory.CreateDirectory(dir);
+            string backup = Path.Combine(dir, "box-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+            File.WriteAllText(backup, box, new UTF8Encoding(false));
+
+            // Handed to the app as a box that came with the page: it fills an empty box, and asks before touching one that is not.
+            string script = "<script>(function(){var s=" + box.Replace("<", "\\u003c") + ";" +
+                "Object.keys(s._extras||{}).forEach(function(k){if(!localStorage.getItem(k))localStorage.setItem(k,s._extras[k]);});" +
+                "document.getElementById('senzu-portable-seed').textContent=JSON.stringify({exportId:'moved-" + moveKey + "',mode:'box',seededCatalog:s.catalog||[],seededBoxState:s});" +
+                "history.replaceState(null,'','/');})();</script>\n";
+            string page = Encoding.UTF8.GetString(PortableBytes);
+            int at = page.IndexOf("<script id=\"senzu-portable-app\">", StringComparison.Ordinal);
+            moveKey = "";
+            WriteBytes(res, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(page.Insert(at, script)));
+            File.WriteAllText(result, "moved " + backup);
+        }
+
+        // ---- Updating ----
+
+        private static readonly string Releases = Environment.GetEnvironmentVariable("SENZU_RELEASES") ??
+            "https://github.com/cortinovisleonardo-del/senzu-ledger/releases";
+
+        private static HttpWebRequest ReleaseRequest(string path, int timeout)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Releases + path);
+            req.UserAgent = "SenzuLedger";
+            req.Timeout = timeout;
+            req.ReadWriteTimeout = timeout;
+            return req;
+        }
+
+        // Only a copy placed by install.ps1 has version.txt, so a lone EXE never replaces itself.
+        // Returns true when a newer copy was started and this one should exit.
+        private static bool UpdateAndRestart(string[] args)
+        {
+            string versionFile = Path.Combine(InstallDir, "version.txt");
+            string exe = Assembly.GetExecutingAssembly().Location, fresh = exe + ".download", old = exe + ".old";
+            if (!File.Exists(versionFile)) return false;
+            try
+            {
+                try { File.Delete(old); } catch { } // still running for a moment after an update
+                Console.WriteLine("Checking for updates...");
+                string latest;
+                HttpWebRequest check = ReleaseRequest("/latest", 6000);
+                check.AllowAutoRedirect = false;
+                using (WebResponse resp = check.GetResponse())
+                    latest = Regex.Match(resp.Headers["Location"] ?? "", @"/tag/(v[\d.]+)$").Groups[1].Value;
+                if (latest == "" || latest == File.ReadAllText(versionFile).Trim()) return false;
+
+                Console.WriteLine("Updating to " + latest + "...");
+                using (WebResponse resp = ReleaseRequest("/download/" + latest + "/Senzu-Ledger.exe", 60000).GetResponse())
+                {
+                    using (Stream from = resp.GetResponseStream())
+                    using (FileStream to = File.Create(fresh)) from.CopyTo(to);
+                    if (new FileInfo(fresh).Length != resp.ContentLength) throw new IOException("The download was cut short.");
+                }
+
+                int me = Process.GetCurrentProcess().Id;
+                foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
+                {
+                    try { if (p.Id != me && p.MainModule.FileName == exe) { p.Kill(); p.WaitForExit(5000); } } catch { }
+                }
+
+                File.Delete(old);
+                File.Move(exe, old);
+                try { File.Move(fresh, exe); }
+                catch { File.Move(old, exe); throw; }
+                File.WriteAllText(versionFile, latest);
+                Process.Start(new ProcessStartInfo(exe, string.Join(" ", args) + " --updated") { UseShellExecute = true });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Could not update, so the installed version opens: " + ex.Message);
+                return false;
+            }
+        }
+
         private static void HandleContext(HttpListenerContext ctx)
         {
             HttpListenerRequest req = ctx.Request;
@@ -186,6 +319,16 @@ namespace SenzuLauncher
                 if (path == "/" || path == "/index.html")
                 {
                     WriteBytes(res, 200, "text/html; charset=utf-8", PortableBytes);
+                    return;
+                }
+                if (path == "/move-box" && req.HttpMethod == "POST")
+                {
+                    if (moveKey == "" || !string.Equals(req.QueryString["key"], moveKey, StringComparison.Ordinal))
+                    {
+                        WriteBytes(res, 403, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("This box was already moved. Open Senzu Ledger again."));
+                        return;
+                    }
+                    HandleMoveBox(req, res);
                     return;
                 }
                 if (path == "/api/health" || path == "/api/intel/health")
@@ -251,6 +394,8 @@ namespace SenzuLauncher
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
             ServicePointManager.DefaultConnectionLimit = 12;
 
+            if (Array.IndexOf(args, "--updated") < 0 && UpdateAndRestart(args)) return;
+
             HttpListener listener = null;
             int chosenPort = 43875;
             for (int port = 43875; port <= 43889; port++)
@@ -286,7 +431,12 @@ namespace SenzuLauncher
             string url = "http://127.0.0.1:" + chosenPort + "/";
             Console.WriteLine("Senzu Ledger is running at " + url);
             Console.WriteLine("Keep this window open while using the app. Press Ctrl+C or close this window to exit.");
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+            string first = url;
+            if (Array.IndexOf(args, "--move-box") >= 0)
+            {
+                try { first = WriteMovePage(chosenPort); } catch (Exception ex) { Console.WriteLine("Could not look for an old box: " + ex.Message); }
+            }
+            try { Process.Start(new ProcessStartInfo(first) { UseShellExecute = true }); } catch { }
 
             while (listener.IsListening)
             {
