@@ -1678,3 +1678,46 @@ test('Events: kinds come from the wiki categories, through title normalisation a
   assert.deepEqual(events.map((e) => e.category), ['tale', 'challenge', 'other', 'eza', 'other']);
   assert.ok(!asked.includes('Known'));
 });
+
+test('Practice pulls: every card comes from the banner list, by rarity and rate', async () => {
+  const src = fs.readFileSync(bundlePath, 'utf8');
+  const code = src.slice(src.indexOf('const summonPools = {};'), src.indexOf('async function launchSimSummon('));
+  const rows = Array.from({ length: 150 }, (_, i) => ({
+    id: 1000011 + i * 10, resource_id: 1000010 + i * 10, name: `Card ${i}`, subname: 'T', element: 10, rarity: i < 50 ? 1 : i < 100 ? 2 : 3,
+  }));
+  const featured = [{ id: '1000011', name: 'Card 0', type: 'UR AGL' }];
+  const batches: number[] = [];
+  const h = new Function('createTimeoutFetch', 'state', 'isBannerActiveNow', 'clientCleanDokkanMarkup', 'clientMapDokkanElement', 'CLIENT_DDB_API_BASE', 'CLIENT_DDB_STORAGE_BASE',
+    `${code}\nreturn { loadSummonPool, drawSummon };`)(
+    async (url: string) => ({ ok: true, json: async () => {
+      if (url.includes('summon-rates')) {
+        if (!url.endsWith('=7')) return [];
+        return [{ raw_payload: { steps: [{ gasha_rates: { featured_card_ids: [1000011], normal_card_ids: rows.map((r) => r.id) } }] } }];
+      }
+      const ids = url.split('=')[1].split(',').map(Number);
+      if (url.includes('metadata')) return ids.slice(0, 1).map((id) => ({ card_id: id, awakens_to_lr: true }));
+      batches.push(ids.length);
+      return rows.filter((r) => ids.slice(0, 60).includes(r.id)); // a server that cuts large requests short
+    } }),
+    { intelData: { banners: [{ sourceId: 7, summonType: 'stone', title: 'Festival' }] } }, () => true, (s: string) => s, () => 'AGL', 'https://x', 'https://y');
+
+  const pool = await h.loadSummonPool({ sourceId: 7, featuredUnits: featured });
+  assert.deepEqual([pool.R.length, pool.SR.length, pool.SSR.length, pool.from], [49, 50, 50, '']);
+  assert.ok(batches.some((n) => n <= 24), 'cards a large request left out are asked for again');
+  assert.equal(pool.SSR[0].rarity, 'LR');
+  assert.match(pool.SR[0].imageURL, /card_1000510_thumb/);
+  assert.equal((await h.loadSummonPool({ sourceId: 8 })).from, 'Festival', 'a banner without a list borrows one');
+
+  const banner = { featuredUnits: featured, featuredRate: 0.05, unfeaturedRate: 0.05, srRate: 0.6, gssrFeaturedRate: 0.05, hasGssrTenthSlot: true };
+  let seed = 1;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const pulls = Array.from({ length: 2000 }, () => h.drawSummon(banner, pool, 10, random));
+  pulls.forEach((p) => assert.match(p[9].rarity, /SSR|LR/));
+  const first = pulls.flatMap((p) => p.slice(0, 9));
+  const share = (f: (c: any) => boolean) => first.filter(f).length / first.length;
+  assert.ok(first.every((c) => /^\d+$/.test(c.id)));
+  assert.ok(Math.abs(share((c) => c.isFeatured) - 0.05) < 0.01);
+  assert.ok(Math.abs(share((c) => /SSR|LR/.test(c.rarity)) - 0.1) < 0.01);
+  assert.ok(Math.abs(share((c) => c.rarity === 'SR') - 0.6) < 0.02);
+  assert.equal(h.drawSummon(banner, { SSR: [], SR: [], R: [] }, 10, random).length, 10);
+});

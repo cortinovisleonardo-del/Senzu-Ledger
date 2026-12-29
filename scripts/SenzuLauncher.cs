@@ -311,6 +311,28 @@ document.forms[0].submit();
             }
         }
 
+        private static readonly List<HttpListenerResponse> openPages = new List<HttpListenerResponse>();
+
+        private static void SendToPage(HttpListenerResponse page, string text)
+        {
+            try
+            {
+                byte[] data = Encoding.UTF8.GetBytes(text);
+                page.OutputStream.Write(data, 0, data.Length);
+                page.OutputStream.Flush();
+            }
+            catch { } // that tab is already closed
+        }
+
+        private static void ClosePages()
+        {
+            lock (openPages)
+            {
+                foreach (HttpListenerResponse page in openPages) SendToPage(page, "data: quit\n\n");
+            }
+            Thread.Sleep(400); // time for the message to arrive before the server goes away
+        }
+
         private static void HandleContext(HttpListenerContext ctx)
         {
             HttpListenerRequest req = ctx.Request;
@@ -331,6 +353,16 @@ document.forms[0].submit();
                         return;
                     }
                     HandleMoveBox(req, res);
+                    return;
+                }
+                if (path == "/api/until-quit")
+                {
+                    // Stays open for as long as the page does, so that Quit can tell it to close.
+                    res.ContentType = "text/event-stream";
+                    res.Headers["Cache-Control"] = "no-store";
+                    res.SendChunked = true;
+                    lock (openPages) openPages.Add(res);
+                    SendToPage(res, "retry: 5000\n\n");
                     return;
                 }
                 if (path == "/api/health" || path == "/api/intel/health")
@@ -466,7 +498,7 @@ document.forms[0].submit();
                 tray.Text = "Senzu Ledger" + version + updateNote;
                 tray.ContextMenuStrip = new ContextMenuStrip();
                 tray.ContextMenuStrip.Items.Add("Open Senzu Ledger", null, (s, e) => OpenInBrowser(url));
-                tray.ContextMenuStrip.Items.Add("Quit", null, (s, e) => Application.Exit());
+                tray.ContextMenuStrip.Items.Add("Quit", null, (s, e) => { tray.Visible = false; ClosePages(); Application.Exit(); });
                 tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) OpenInBrowser(url); };
                 tray.Visible = true;
                 Application.Run();

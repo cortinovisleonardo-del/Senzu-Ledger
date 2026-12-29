@@ -14,7 +14,7 @@ irm https://raw.githubusercontent.com/cortinovisleonardo-del/senzu-ledger/main/i
 
 After that, type `senzu` in any terminal, or use the desktop or Start menu shortcut. Every time it opens, it gets the newest version from GitHub first. Without a connection it opens the version you have.
 
-The app opens in your browser and needs no terminal window. While it runs there is a radar icon by the clock (Windows may tuck it behind the ^ arrow): click it to open the app again, right-click it to quit.
+The app opens in your browser and needs no terminal window. While it runs there is a radar icon by the clock (Windows may tuck it behind the ^ arrow): click it to open the app again, right-click it to quit, which also closes its browser tab.
 
 If it finds an older copy, it moves the saved box into the new app and saves a backup in `Documents\Senzu Ledger Backups`. Only then does it move the old copy to the Recycle Bin. If the old box was in a browser that is not your default one, the installer tells you which file to open there.
 

@@ -1780,18 +1780,20 @@ function openBannerSimulatorModal(banner) {
             ${stoneBanner ? '<button type="button" class="btn btn-quiet sim-btn" id="sim-ticket-btn">Free 10</button>' : ''}
           </div>
           <div class="sim-animation-stage" id="sim-stage" aria-live="polite">
-            <p class="sim-stage-default" id="sim-stage-placeholder">Your pulls land here.</p>
+            <div class="sim-stage-default" id="sim-stage-placeholder">${eventArt(banner.imageUrl || banner.fallbackImageUrl, 'banners')}<p>Your pulls land here.</p></div>
             <div class="sim-stage-active" id="sim-stage-active" hidden>
               <div class="sim-summon-tier" id="sim-tier-callout"></div>
               <div class="sim-cards-grid" id="sim-pulled-grid"></div>
             </div>
           </div>
+          <p class="calc-sub" id="sim-pool-note"></p>
           <p class="sim-ledger-summary tabular"><b id="sim-pull-count">0</b> pulls, <b id="sim-ssr-count">0</b> SSR, <b id="sim-feat-count">0</b> featured, <b id="sim-stones-used">0 ${escapeHtml(currencyLabel)}</b> spent</p>
           <div class="sim-save-row">
-            <button type="button" class="btn btn-quiet" id="sim-add-to-box-btn">Add featured pulls to my box</button>
+            <button type="button" class="btn btn-quiet" id="sim-add-to-box-btn">Add these SSRs to my box</button>
             <button type="button" class="text-btn" id="sim-reset-btn">Reset</button>
             <button type="button" class="text-btn" id="sim-sound-toggle" aria-pressed="${state.simAudio !== false}">Sound ${state.simAudio !== false ? 'on' : 'off'}</button>
           </div>
+          <div class="sim-best" id="sim-best" hidden></div>
         </section>
         <div class="summon-modal-side">
           ${stoneBanner ? `<section class="prob-calc-card">
@@ -1845,6 +1847,10 @@ function openBannerSimulatorModal(banner) {
   backdrop.querySelector('#sim-multi-btn')?.addEventListener('click', () => launchSimSummon('multi'));
   backdrop.querySelector('#sim-single-btn')?.addEventListener('click', () => launchSimSummon('single'));
   backdrop.querySelector('#sim-ticket-btn')?.addEventListener('click', () => launchSimSummon('ticket'));
+  backdrop.querySelector('#sim-stage-active')?.addEventListener('click', (e) => { // a click skips the wait
+    e.currentTarget.classList.add('is-shown');
+    updateSummonSimulatorSummary();
+  });
   backdrop.querySelector('#sim-reset-btn')?.addEventListener('click', resetSimSummon);
   backdrop.querySelector('#sim-add-to-box-btn')?.addEventListener('click', addPulledSsrsToBox);
 
@@ -1864,7 +1870,7 @@ function openBannerSimulatorModal(banner) {
   ensureBannerCountdownTicker();
 
   if (!banner.detailLoaded && (banner.sourceId || banner.wikiPage)) {
-    hydrateBannerDetailClient(banner).then(() => {
+    banner.detailPromise = hydrateBannerDetailClient(banner).then(() => {
       if (!document.body.contains(backdrop)) return;
       const ratesEl = backdrop.querySelector('#modal-rates-summary');
       if (ratesEl) ratesEl.textContent = bannerRatesText(banner);
@@ -1872,9 +1878,11 @@ function openBannerSimulatorModal(banner) {
       updateProbabilityCalculator();
     }).catch(() => {}).finally(() => {
       banner.detailTried = true;
+      delete banner.detailPromise;
       if (document.body.contains(backdrop)) renderModalFeaturedPool(banner);
     });
   }
+  (banner.detailPromise || Promise.resolve()).then(() => loadSummonPool(banner)).catch(() => {}); // ready before the first pull
 }
 
 function renderModalFeaturedPool(banner) {
@@ -1909,7 +1917,7 @@ function renderModalFeaturedPool(banner) {
 function addUnitsToBox(units) {
   const real = units.filter((u) => u && /^\d+$/.test(String(u.id || '')));
   if (!real.length) {
-    showToast('No featured card in that pull to add.', 'info');
+    showToast('No SSR in that pull to add.', 'info');
     return;
   }
   withUndo(real.length === 1 ? `${real[0].name} added to your box.` : `${real.length} cards added to your box.`, () => {
@@ -1947,6 +1955,7 @@ function updateProbabilityCalculator() {
   const stepUp = document.getElementById('calc-step-up')?.checked || false;
 
   const ds = slider ? Number(slider.value) : 300;
+  if (slider) slider.style.setProperty('--fill', `${((ds - slider.min) / (slider.max - slider.min)) * 100}%`);
   if (dsDisplay) dsDisplay.textContent = `${ds} DS`;
 
   let multis = Math.floor(ds / 50);
@@ -1992,69 +2001,155 @@ function updateProbabilityCalculator() {
 // SUMMON SIMULATOR
 // --------------------------------------------------------------------------
 
-function launchSimSummon(type = 'multi') {
-  const banner = state.selectedBanner;
-  if (!banner) return;
+const summonPools = {};
+
+// Asks DokkanDB about many cards at once. Whatever a large request leaves out is asked for again in the small size the app has always used.
+async function ddbCardRows(prefix, path, key, ids) {
+  const found = {};
+  for (const size of [100, 24]) {
+    const missing = ids.filter((id) => !found[id]);
+    if (size === 24 && missing.length > 400) break; // the large requests failed, so the small ones would too
+    const batches = [];
+    for (let i = 0; i < missing.length; i += size) batches.push(missing.slice(i, i + size));
+    const answers = await Promise.all(batches.map((batch) =>
+      createTimeoutFetch(`${CLIENT_DDB_API_BASE}${prefix}/api/${path}=${batch.join(',')}`, { headers: { Accept: 'application/json' } }, 9000)
+        .then((res) => (res.ok ? res.json() : [])).catch(() => [])));
+    answers.flat().forEach((row) => { if (row && row[key] != null) found[row[key]] = row; });
+  }
+  return found;
+}
+
+// Every card a banner can give besides its featured ones, sorted by rarity.
+async function fetchSummonPool(banner) {
+  const jp = banner.region === 'jp';
+  const prefix = jp ? '/jp' : '';
+  const res = await createTimeoutFetch(`${CLIENT_DDB_API_BASE}${prefix}/api/summon-rates?code=${Number(banner.sourceId)}`, { headers: { Accept: 'application/json' } }, 9000);
+  const doc = res.ok ? await res.json() : null;
+  const steps = (Array.isArray(doc) ? doc[0] : doc)?.raw_payload?.steps;
+  const ids = new Set();
+  const featured = new Set((banner.featuredUnits || []).map((u) => String(u.id)));
+  (Array.isArray(steps) ? steps : []).forEach((step) => {
+    (step?.gasha_rates?.featured_card_ids || []).forEach((id) => featured.add(String(id)));
+    (step?.gasha_rates?.normal_card_ids || []).forEach((id) => ids.add(String(id)));
+  });
+  const list = [...ids].filter((id) => /^\d+$/.test(id) && !featured.has(id));
+  const cards = await ddbCardRows(prefix, 'cards-by-ids?ids', 'id', list);
+  const ssrIds = list.filter((id) => cards[id] && Number(cards[id].rarity) >= 3);
+  const meta = await ddbCardRows(prefix, 'summon-card-metadata?card_ids', 'card_id', ssrIds);
+  const pool = { SSR: [], SR: [], R: [] };
+  list.forEach((id) => {
+    const c = cards[id];
+    if (!c || !c.name) return;
+    const m = meta[id] || {};
+    const lr = Boolean(m.awakens_to_lr || Number(m.max_awakening_rarity) >= 5);
+    const rarity = Number(c.rarity) >= 3 ? 'SSR' : Number(c.rarity) === 2 ? 'SR' : 'R';
+    const assetId = String(c.resource_id || id);
+    pool[rarity].push({
+      id,
+      assetId,
+      name: clientCleanDokkanMarkup(c.name),
+      title: clientCleanDokkanMarkup(c.subname || ''),
+      type: `${rarity === 'SSR' ? (lr ? 'LR' : 'UR') : rarity} ${clientMapDokkanElement(c.element)}`,
+      rarity: lr ? 'LR' : rarity,
+      imageURL: `https://cdn.dokkan.fyi/assets/${jp ? 'jp' : 'en'}/character/thumb/card_${assetId}_thumb/card_${assetId}_thumb.png`,
+      fallbackThumb: `${CLIENT_DDB_STORAGE_BASE}/mirror/character/thumb/card_${assetId}_thumb/card_${assetId}_thumb.png`
+    });
+  });
+  return pool;
+}
+
+const poolSize = (p) => p.SSR.length + p.SR.length + p.R.length;
+
+// A banner without a card list of its own borrows the one from another banner that is on now: they share most of the regular cards.
+async function loadSummonPool(banner) {
+  const others = (state.intelData?.banners || []).filter((b) =>
+    b !== banner && b.sourceId && b.summonType === 'stone' && isBannerActiveNow(b)).slice(0, 2);
+  for (const source of [banner, ...others]) {
+    if (!(Number(source.sourceId) > 0)) continue;
+    const key = `${source.region || state.region}:${source.sourceId}`;
+    const pool = summonPools[key] || await fetchSummonPool(source).catch(() => null);
+    if (!pool || !poolSize(pool)) continue;
+    summonPools[key] = pool;
+    return Object.assign({}, pool, { from: source === banner ? '' : source.title });
+  }
+  return { SSR: [], SR: [], R: [], from: '' };
+}
+
+function drawSummon(banner, pool, count, random = Math.random) {
   const featured = banner.featuredUnits || [];
-  const count = type === 'single' ? 1 : (Number(banner.multiItemsCount) > 0 ? Number(banner.multiItemsCount) : 10);
-  const singleCost = Number.isFinite(Number(banner.costPerSingle)) ? Number(banner.costPerSingle) : 5;
-  const multiCost = Number.isFinite(Number(banner.costPerMulti)) ? Number(banner.costPerMulti) : 50;
-  const cost = type === 'single' ? singleCost : type === 'ticket' ? 0 : multiCost;
-
-  if (!state.summonSession) state.summonSession = { stones: 0, currencyLabel: banner.currencyLabel || 'DS', pulls: 0, ssrs: 0, featured: 0, lastPulled: [] };
-  state.summonSession.stones += cost;
-  state.summonSession.pulls += count;
-
+  const featuredIds = new Set(featured.map((u) => String(u.id)));
+  const pick = (list) => list[Math.floor(random() * list.length)];
   const featRate = banner.featuredRate !== undefined ? banner.featuredRate : 0.05;
   const totalSsrRate = Math.min(1, featRate + (banner.unfeaturedRate !== undefined ? banner.unfeaturedRate : 0.05));
   const gssrFeatRate = banner.gssrFeaturedRate !== undefined ? banner.gssrFeaturedRate : featRate;
   const srCutoff = totalSsrRate + (banner.srRate !== undefined ? banner.srRate : 0.60);
+  const others = pool.SSR.filter((u) => !featuredIds.has(String(u.id)));
 
-  const pulled = [];
-  let gotFeatured = false;
-  let gotLr = false;
-
-  for (let i = 0; i < count; i++) {
+  return Array.from({ length: count }, (_, i) => {
     const isSlot10 = count >= 10 && i === count - 1 && banner.hasGssrTenthSlot !== false && banner.summonType !== 'friend';
-    const roll = Math.random();
-    let card = null;
-
+    const roll = random();
     if (isSlot10 || roll < totalSsrRate) {
-      if (isSlot10 ? Math.random() < gssrFeatRate : roll < featRate) {
-        const chosen = featured.length ? featured[Math.floor(Math.random() * featured.length)] : { name: 'Featured SSR', type: '' };
-        const isLr = /\bLR\b/i.test(chosen.type || '') || chosen.rarity === 'LR';
-        card = Object.assign({}, chosen, { rarity: isLr ? 'LR' : 'SSR', isFeatured: true });
-        gotFeatured = true;
-        if (isLr) gotLr = true;
-      } else {
-        card = { name: 'Other SSR', rarity: 'SSR', isFeatured: false };
-      }
-      state.summonSession.ssrs++;
-      if (card.isFeatured) state.summonSession.featured++;
-    } else if (roll < srCutoff) {
-      card = { name: 'SR card', rarity: 'SR', isFeatured: false };
-    } else {
-      card = { name: 'R card', rarity: 'R', isFeatured: false };
+      const isFeatured = isSlot10 ? random() < gssrFeatRate : roll < featRate;
+      const card = pick(isFeatured ? featured : others) || { name: isFeatured ? 'Featured SSR' : 'Other SSR', type: '' };
+      const isLr = /\bLR\b/i.test(card.type || '') || card.rarity === 'LR';
+      return Object.assign({}, card, { rarity: isLr ? 'LR' : 'SSR', isFeatured });
     }
-    pulled.push(card);
-  }
+    const rarity = roll < srCutoff ? 'SR' : 'R';
+    return Object.assign({ name: `${rarity} card` }, pick(pool[rarity]), { rarity, isFeatured: false });
+  });
+}
+
+let simRevealTimer = 0;
+
+async function launchSimSummon(type = 'multi') {
+  const banner = state.selectedBanner;
+  if (!banner) return;
+  const buttons = [...document.querySelectorAll('.sim-btn')];
+  const stage = document.getElementById('sim-stage');
+  buttons.forEach((b) => { b.disabled = true; });
+  if (stage) stage.classList.add('is-loading');
+  if (banner.detailPromise) await banner.detailPromise;
+  const pool = await loadSummonPool(banner);
+  buttons.forEach((b) => { b.disabled = false; });
+  if (stage) stage.classList.remove('is-loading');
+  if (state.selectedBanner !== banner || (stage && !stage.isConnected)) return;
+
+  const count = type === 'single' ? 1 : (Number(banner.multiItemsCount) > 0 ? Number(banner.multiItemsCount) : 10);
+  const singleCost = Number.isFinite(Number(banner.costPerSingle)) ? Number(banner.costPerSingle) : 5;
+  const multiCost = Number.isFinite(Number(banner.costPerMulti)) ? Number(banner.costPerMulti) : 50;
+  const session = state.summonSession;
+  const pulled = drawSummon(banner, pool, count);
+  const ssrs = pulled.filter((c) => c.rarity === 'SSR' || c.rarity === 'LR');
+  session.stones += type === 'single' ? singleCost : type === 'ticket' ? 0 : multiCost;
+  session.pulls += count;
+  session.ssrs += ssrs.length;
+  session.featured += pulled.filter((c) => c.isFeatured).length;
+  session.best = ssrs.concat(session.best || []);
 
   let tier = 'standard';
   let tierText = 'No SSR this time.';
-  if (gotLr) {
+  if (ssrs.some((c) => c.rarity === 'LR')) {
     tier = 'vegito';
     tierText = 'VEGITO BLUE! Guaranteed LR';
-  } else if (gotFeatured) {
+  } else if (ssrs.some((c) => c.isFeatured)) {
     tier = 'god';
     tierText = 'Super Saiyan God! Featured SSR!';
-  } else if (pulled.some((p) => p.rarity === 'SSR')) {
+  } else if (ssrs.length) {
     tier = 'ssj3';
     tierText = 'Super Saiyan 3! SSR confirmed';
   }
 
+  const note = document.getElementById('sim-pool-note');
+  if (note) {
+    note.textContent = !poolSize(pool)
+      ? 'DokkanDB did not send the list of regular cards, so those have no names. Pull again to retry.'
+      : pool.from ? `This banner does not list its regular cards, so they come from ${pool.from}.` : '';
+  }
   playSummonChime(tier);
-  renderSimStage(pulled, tier, tierText);
-  updateSummonSimulatorSummary();
+  const wait = renderSimStage(pulled, tier, tierText);
+  // The counters would give the result away, so they follow the last card.
+  clearTimeout(simRevealTimer);
+  simRevealTimer = setTimeout(updateSummonSimulatorSummary, window.matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : wait * 1000);
 }
 
 function renderSimStage(cards, tier, tierText) {
@@ -2064,22 +2159,33 @@ function renderSimStage(cards, tier, tierText) {
   const grid = document.getElementById('sim-pulled-grid');
 
   if (placeholder) placeholder.hidden = true;
-  if (activeStage) activeStage.hidden = false;
+  if (activeStage) {
+    activeStage.hidden = false;
+    activeStage.classList.remove('is-shown');
+  }
 
+  // Cards turn over one after the other, and an SSR keeps you waiting a little longer.
+  let wait = 0.35;
+  const tiles = cards.map((c) => {
+    const big = c.rarity === 'SSR' || c.rarity === 'LR';
+    wait += big ? 0.6 : 0.13;
+    const kind = ((c.type || '').match(/\b(AGL|TEQ|INT|STR|PHY)\b/i) || [''])[0];
+    return `
+      <div class="sim-pulled-card rarity-${c.rarity.toLowerCase()}${kind ? ` type-${kind.toLowerCase()}` : ''}${c.isFeatured ? ' is-featured' : ''}" style="--wait:${wait.toFixed(2)}s" title="${escapeHtml([c.title, c.name].filter(Boolean).join(' · '))}">
+        <span class="sim-pulled-thumb"><span class="sim-face">${unitImg(c)}<b class="card-rarity rarity-${c.rarity.toLowerCase()}">${escapeHtml(c.rarity)}</b></span><span class="sim-back" aria-hidden="true"><svg viewBox="-25 -25 50 50">${ballSvg(4, 0, 0, 24)}</svg></span></span>
+        <span class="sim-card-name">${escapeHtml(c.name)}</span>
+        <span class="sim-card-kind">${c.isFeatured ? 'Featured' : escapeHtml(kind)}</span>
+      </div>`;
+  });
   if (tierCallout) {
     tierCallout.className = `sim-summon-tier tier-${tier}`;
     tierCallout.textContent = tierText;
+    tierCallout.style.setProperty('--wait', `${(wait + 0.3).toFixed(2)}s`);
   }
-
-  if (grid) {
-    grid.innerHTML = cards.map((c) => `
-      <div class="sim-pulled-card rarity-${c.rarity.toLowerCase()}${c.isFeatured ? ' is-featured' : ''}" title="${escapeHtml(c.name)}">
-        <span class="sim-pulled-thumb">${unitImg(c) || escapeHtml(c.rarity)}</span>
-        <span class="sim-card-name">${escapeHtml(c.name)}</span>
-      </div>`).join('');
-  }
+  if (grid) grid.innerHTML = tiles.join('');
 
   state.summonSession.lastPulled = cards;
+  return wait;
 }
 
 function updateSummonSimulatorSummary() {
@@ -2093,12 +2199,22 @@ function updateSummonSimulatorSummary() {
   if (pullCountEl) pullCountEl.textContent = String(state.summonSession.pulls);
   if (ssrCountEl) ssrCountEl.textContent = String(state.summonSession.ssrs);
   if (featCountEl) featCountEl.textContent = String(state.summonSession.featured);
+  const bestEl = document.getElementById('sim-best');
+  if (bestEl) {
+    const best = state.summonSession.best || [];
+    bestEl.hidden = !best.length;
+    bestEl.innerHTML = `<h4>SSRs so far</h4><div class="sim-best-row">${best.slice(0, 24).map((c) =>
+      `<span class="${c.isFeatured ? 'is-featured' : ''}" title="${escapeHtml(c.name)}">${unitImg(c)}</span>`).join('')}${best.length > 24 ? `<b>+${best.length - 24}</b>` : ''}</div>`;
+  }
 }
 
 function resetSimSummon() {
+  clearTimeout(simRevealTimer);
   const bId = state.selectedBanner && state.selectedBanner.id;
   const cLbl = (state.selectedBanner && state.selectedBanner.currencyLabel) || 'DS';
   state.summonSession = { bannerId: bId, stones: 0, currencyLabel: cLbl, pulls: 0, ssrs: 0, featured: 0, lastPulled: [] };
+  const note = document.getElementById('sim-pool-note');
+  if (note) note.textContent = '';
   const placeholder = document.getElementById('sim-stage-placeholder');
   const activeStage = document.getElementById('sim-stage-active');
   if (placeholder) placeholder.hidden = false;
@@ -2107,7 +2223,7 @@ function resetSimSummon() {
 }
 
 function addPulledSsrsToBox() {
-  addUnitsToBox((state.summonSession.lastPulled || []).filter((c) => c.isFeatured));
+  addUnitsToBox((state.summonSession.lastPulled || []).filter((c) => c.rarity === 'SSR' || c.rarity === 'LR'));
   if (state.selectedBanner) renderModalFeaturedPool(state.selectedBanner);
 }
 

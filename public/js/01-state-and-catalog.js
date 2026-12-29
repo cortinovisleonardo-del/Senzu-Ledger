@@ -85,6 +85,7 @@ function applyCursorSkin(skin) {
   document.documentElement.style.setProperty('--senzu-cursor', cursor);
 }
   applyCursorSkin(state.cursorSkin);
+var inWindowsApp = false;
 var activeView = 'box', activeSlot = null, teamSelectMode = false, detailTab = 'progress', currentDetails = null, importPreview = null, currentSearch = '', catalogLoading = false;
 var fyiSearchResults = [], fyiSearchStatus = 'idle', fyiSearchRequest = 0, fyiSearchTimer = null, fyiSearchType = '', fyiSearchRarity = '';
 var ocrWorkerPromise = null, liveScanSession = null;

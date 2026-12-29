@@ -69,6 +69,8 @@ jobs:
           $app = Get-Process Senzu-Ledger
           Check ($app.MainWindowHandle -eq 0 -and -not (Get-CimInstance Win32_Process -Filter "Name='conhost.exe' AND ParentProcessId=$($app.Id)")) 'the app has no window of its own'
 
+          Check ((curl.exe -sN -m 4 http://127.0.0.1:43875/api/until-quit) -match 'retry') 'an open page is kept in touch for Quit'
+
           Set-Content fake-version.txt v9.1
           cmd /c "$env:LOCALAPPDATA\Microsoft\WindowsApps\senzu.cmd"
           WaitFor 'opening the app installs the new version' { (Get-Content "$dir\version.txt") -eq 'v9.1' }

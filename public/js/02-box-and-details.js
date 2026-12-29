@@ -222,7 +222,11 @@
       document.title = VIEW_TITLES[next] + ' · Senzu Ledger';
       document.documentElement.dataset.view = next;
     }
-    if (typeof location !== 'undefined' && location.hash !== '#' + next) location.hash = next;
+    if (typeof location !== 'undefined' && location.hash !== '#' + next) {
+      // A browser only lets a page close its own tab while the tab has no history, and Quit in the Windows app closes it.
+      if (inWindowsApp) history.replaceState(null, '', location.pathname + location.search + '#' + next);
+      else location.hash = next;
+    }
     if (next === 'team') renderTeam();
     else if (next === 'training') renderTraining();
     else if (next === 'box' && typeof renderEndingSoon === 'function') renderEndingSoon();

@@ -16,7 +16,7 @@
 
 **Type.** Sofia Sans Extra Condensed, black italic, for page titles, event and summon names, and big numbers: it echoes the game's rarity badges. Sofia Sans for everything else. Both are self-hosted under the OFL (`public/assets/fonts/OFL.txt`), so the single-file build works offline.
 
-**Layout.** Card art fills its tile. Events and summons are led by their own banner art, shown whole over a blurred copy of itself because the art comes in many shapes and carries lettering. Event details open beside the tiles only once an event is picked. The Box shows its three strongest cards fanned, and what ends soonest. Lists are ruled lines, not boxes. Below 860px the casing becomes a bottom tab bar with the six pages.
+**Layout.** Card art fills its tile. Events and summons are led by their own banner art, shown whole over a blurred copy of itself because the art comes in many shapes and carries lettering. Event details open beside the tiles only once an event is picked. The Box shows its three strongest cards fanned, and what ends soonest. Practice pulls land face down with a Dragon Ball on the back and turn over one by one; an SSR takes longer, and the counters wait for the last card. Lists are ruled lines, not boxes. Below 860px the casing becomes a bottom tab bar with the six pages.
 
 **Words.** Sentence case, plain verbs. Errors say what happened to the user's data and stay until dismissed. Deletions offer Undo.
 

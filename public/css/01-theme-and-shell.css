@@ -105,6 +105,9 @@ html[data-view="box"] .topbar{border-bottom-color:transparent;background-clip:bo
 #view-team.active{padding-top:16px}
 .app-footer{margin-top:auto;padding-top:48px;color:var(--muted);font-size:13px}
 
+.quit-note{display:grid;place-content:center;gap:12px;min-height:100dvh;padding:24px;text-align:center}
+.quit-note h1{font-size:58px}
+
 /* ---------- controls ---------- */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 16px;border:1px solid transparent;border-radius:var(--r);font-weight:700;text-decoration:none;white-space:nowrap;transition:background-color .12s,border-color .12s,transform .12s}
 .btn-primary{background:var(--gi);color:var(--gi-ink)}
@@ -131,8 +134,16 @@ html:is([data-view="box"],[data-view="team"],[data-view="training"]) #intel-upda
 input:not([type="checkbox"]):not([type="range"]):not([type="file"]),select,textarea{min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r);background-color:var(--screen);min-width:0}
 input:not([type="checkbox"]):not([type="range"]):hover,select:hover{border-color:var(--muted)}
 input::placeholder{color:var(--muted);opacity:1}
-input[type="checkbox"]{width:18px;height:18px;margin:0;accent-color:var(--radar);flex:none}
-input[type="range"]{width:100%;height:32px;margin:0;accent-color:var(--radar)}
+/* Drawn here rather than tinted with accent-color, which some browsers' dark modes paint over. */
+input[type="checkbox"]{appearance:none;display:grid;place-items:center;width:20px;height:20px;margin:0;flex:none;border:2px solid var(--muted);border-radius:4px;background:var(--screen)}
+input[type="checkbox"]:checked{border-color:var(--radar);background:var(--radar)}
+input[type="checkbox"]:checked::after{content:"";width:5px;height:10px;margin-top:-3px;border:solid var(--gi-ink);border-width:0 3px 3px 0;rotate:42deg}
+input[type="range"]{appearance:none;width:100%;height:32px;margin:0;background:none}
+input[type="range"]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--radar) var(--fill,0%),var(--line) var(--fill,0%))}
+input[type="range"]::-moz-range-track{height:8px;border-radius:4px;background:var(--line)}
+input[type="range"]::-moz-range-progress{height:8px;border-radius:4px;background:var(--radar)}
+input[type="range"]::-webkit-slider-thumb{appearance:none;width:22px;height:22px;margin-top:-7px;border:4px solid var(--radar);border-radius:50%;background:#fffaf0}
+input[type="range"]::-moz-range-thumb{box-sizing:border-box;width:22px;height:22px;border:4px solid var(--radar);border-radius:50%;background:#fffaf0}
 select{appearance:none;padding-right:32px;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%);background-size:5px 5px;background-position:right 17px center,right 12px center;background-repeat:no-repeat}
 select option{background:var(--panel);color:var(--text)}
 .sidebar select option{background:#fffaf0;color:var(--casing-ink)}
@@ -223,5 +234,5 @@ kbd{padding:1px 7px;border:1px solid var(--line);border-radius:4px;color:var(--m
   .data-ribbon{flex-wrap:wrap}
 }
 @media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+  *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }

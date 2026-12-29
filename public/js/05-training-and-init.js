@@ -813,6 +813,17 @@ renderIntelStatus();
 var startView=VIEW_TITLES[state.view]?state.view:'box';
 history.replaceState(null,'',location.pathname+location.search+'#'+startView);
 setView(startView);
+if(typeof EventSource!=='undefined'&&location.protocol==='http:'&&location.hostname==='127.0.0.1'){
+  var untilQuit=new EventSource('/api/until-quit');
+  untilQuit.onopen=function(){ inWindowsApp=true; };
+  untilQuit.onmessage=function(e){
+    if(e.data!=='quit')return;
+    untilQuit.close();
+    window.close();
+    // Still here: the browser keeps tabs that have visited other pages.
+    document.body.innerHTML='<main class="quit-note"><h1>Senzu Ledger is closed</h1><p>Your box is saved. You can close this tab.</p></main>';
+  };
+}
 }
   init();
 })();
